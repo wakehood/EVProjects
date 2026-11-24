@@ -15,5 +15,10 @@ let package = Package(
             name: "OBD2Kit",
             path: "Sources/OBD2Kit"
         ),
+        .testTarget(
+            name: "OBD2KitTests",
+            dependencies: ["OBD2Kit"],
+            path: "Tests/OBD2KitTests"
+        ),
     ]
 )

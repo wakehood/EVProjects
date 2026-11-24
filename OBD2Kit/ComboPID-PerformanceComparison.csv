@@ -1,0 +1,10 @@
+Metric,Current,Fast+Slow Combo,Multi-frame
+Pack Voltage,900 ms,600 ms,300 ms
+Pack Current,900 ms,600 ms,300 ms
+Cell Min Voltage,2700 ms,1200 ms,300 ms
+Cell Max Voltage,2700 ms,1200 ms,300 ms
+Fault Status,2700 ms,1200 ms,300 ms
+,,,
+New PIDs required,—,2,1
+Firmware effort,—,Low,High
+App changes required,—,Minor,Moderate

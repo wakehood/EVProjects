@@ -30,7 +30,7 @@ struct ProportionalDashboardView: View {
                 .frame(height: max(geometry.size.height * 0.82, 520))
                 .padding([.horizontal, .top], sp)
             #if DEBUG
-            if !connectionManager.isPreviewMock && connectionManager.isConnected {
+            if !connectionManager.isPreviewMock {
                 busLog
                     .padding(.horizontal, sp)
                     .padding(.top, 8)
@@ -52,7 +52,7 @@ struct ProportionalDashboardView: View {
                 .padding(sp)
 
             #if DEBUG
-            if !connectionManager.isPreviewMock && connectionManager.isConnected {
+            if !connectionManager.isPreviewMock {
                 busLog
                     .padding(.horizontal, sp)
             }

@@ -31,6 +31,10 @@ struct MCUDashboardCardView: View {
             .onLongPressGesture(minimumDuration: 3.0) {
                 longPressJustFired = true
                 manager.activateDemoMode()
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(600))
+                    longPressJustFired = false
+                }
             }
     }
 

@@ -426,6 +426,7 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
         candidatePeripherals = []
         selectionWorkItem?.cancel()
         selectionWorkItem = nil
+        logMessage("Scanning for adapters...")
         cm.scanForPeripherals(withServices: [serialServiceUUID], options: nil)
 
         scanTimeoutTask?.cancel()
@@ -819,18 +820,22 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
         connectTimeoutTask?.cancel()
         let task = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            print("[connect timeout] peripheral not responding after 10s — clearing saved UUID so retry scans fresh")
-            // Clear the saved UUID so retryScanning() falls through to a full BLE scan
-            // rather than looping back to the same unresponsive peripheral.
-            // Do NOT cancel the CoreBluetooth connection — cancelling triggers
-            // didDisconnectPeripheral → startScanning → armConnectTimeout → loop.
+            print("[connect timeout] peripheral not responding after 10s — clearing saved UUID, falling back to scan")
+            // Clear the stale UUID so the next scan goes through the full discovery path.
+            // Cancel the pending connection before scanning; we guard against the
+            // didDisconnectPeripheral → startScanning loop by clearing obdPeripheral first
+            // so the disconnect handler's startScanning() call is a no-op here.
             UserDefaults.standard.removeObject(forKey: self.preferredPeripheralUUIDKey)
-            self.obdPeripheral = nil
+            if let p = self.obdPeripheral {
+                self.obdPeripheral = nil
+                self.centralManager?.cancelPeripheralConnection(p)
+            } else {
+                self.obdPeripheral = nil
+            }
             DispatchQueue.main.async {
                 self.isConnected = false
-                self.scanTimedOut = true
-                self.connectionStatus = String(localized: "No Adapter Found")
-                self.logMessage("Connect timeout — adapter not in range, cleared saved UUID")
+                self.logMessage("Connect timeout — retrying scan")
+                self.startScanning()
             }
         }
         connectTimeoutTask = task
@@ -950,7 +955,10 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
             self.rxCharacteristic = nil
             self.resetTelemetry()
             self.logMessage("Disconnected: \(reason)")
-            self.startScanning()
+            // Don't start a second scan if the connect-timeout handler already started one.
+            if !self.isScanning {
+                self.startScanning()
+            }
         }
     }
 
@@ -1086,7 +1094,7 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
 
     // MARK: - CAN Response Parsing
 
-    private func parseCANResponse(_ clean: String) {
+    internal func parseCANResponse(_ clean: String) {
         let getVal = { (sub: String) -> Int? in
             guard let r = clean.range(of: sub),
                   clean.count >= r.upperBound.utf16Offset(in: clean) + 4
