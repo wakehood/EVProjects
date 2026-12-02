@@ -3,6 +3,8 @@
 //  OBD2Kit
 //
 //  Update minimumFirmware here when the MCU firmware requirement advances.
+//  It is both the recommended version (older firmware gets an update warning) and the
+//  first version with the combo PID DD 90 (older firmware polls with the individual PIDs).
 //  Note: the firmware suffix letter (e.g. 'e' in V1.3.6e) is NOT transmitted
 //  over the CAN/OBD2 interface, so only major, minor, and patch are compared.
 //
@@ -10,7 +12,7 @@
 public enum MCUConstants {
     public static let minimumFirmwareMajor: Int = 1
     public static let minimumFirmwareMinor: Int = 3
-    public static let minimumFirmwarePatch: Int = 7
+    public static let minimumFirmwarePatch: Int = 8
 
     public static var minimumFirmwareString: String {
         "V\(minimumFirmwareMajor).\(minimumFirmwareMinor).\(minimumFirmwarePatch)"
@@ -28,11 +30,14 @@ public enum MCUConstants {
         public static let hiTemp:       Int = 0x0200  // thermistor overtemp
         public static let loTemp:       Int = 0x0100  // thermistor undertemp
         public static let notLocked:    Int = 0x0080  // configuration not locked
-        public static let illegalConf:  Int = 0x0040  // illegal device for architecture
     }
     
     
     public static let xSlowInterval: Int = 67 // every 67 slow slots ≈ 3 min/item at ~300 ms real round-trip
 
-    
+    // With combo polling, one x-slow request (SOC / kWh / temperature, rotating) replaces
+    // every comboXSlowInterval-th tick: 100 ticks ≈ 30 s at ~300 ms/tick, so each of the
+    // three items refreshes about every 90 s.
+    public static let comboXSlowInterval: Int = 100
+
 }

@@ -188,23 +188,23 @@ struct CANParsingTests {
 
     // MARK: - Firmware version DD80
 
-    @Test("Firmware V1.3.7")
-    func firmwareV137() {
-        // major=1, minor=3 → b0 = (1<<4)|3 = 0x13; patch=7 → b1 = 0x07
+    @Test("Firmware V1.3.8 is the recommended minimum")
+    func firmwareV138() {
+        // major=1, minor=3 → b0 = (1<<4)|3 = 0x13; patch=8 → b1 = 0x08
         let m = makeManager()
-        m.parseCANResponse("62DD801307")
+        m.parseCANResponse("62DD801308")
         #expect(m.rawVersionData.major == 1)
         #expect(m.rawVersionData.minor == 3)
-        #expect(m.rawVersionData.patch == 7)
-        #expect(m.mcuVersion == "V1.3.7")
+        #expect(m.rawVersionData.patch == 8)
+        #expect(m.mcuVersion == "V1.3.8")
         #expect(m.firmwareTooOld == false)
     }
 
-    @Test("Firmware V1.3.6 is too old")
+    @Test("Firmware V1.3.7 is below the recommended minimum")
     func firmwareTooOld() {
-        // major=1, minor=3, patch=6 → b0=0x13, b1=0x06
+        // major=1, minor=3, patch=7 → b0=0x13, b1=0x07
         let m = makeManager()
-        m.parseCANResponse("62DD801306")
+        m.parseCANResponse("62DD801307")
         #expect(m.firmwareTooOld == true)
     }
 
@@ -231,7 +231,6 @@ struct CANParsingTests {
         #expect(m.alertHiTemp      == 0)
         #expect(m.alertLoTemp      == 0)
         #expect(m.alertNotLocked   == 0)
-        #expect(m.alertIllegalConf == 0)
         #expect(m.hasReceivedStatus == true)
     }
 
@@ -251,7 +250,7 @@ struct CANParsingTests {
         #expect(m.alertHVC == 0)
     }
 
-    @Test("All ten alert bits set (0xFFC0)")
+    @Test("All nine alert bits set (0xFFC0)")
     func alertsAll() {
         // bits 15-6: 1111 1111 1100 0000 = 0xFFC0
         let m = makeManager()
@@ -265,7 +264,6 @@ struct CANParsingTests {
         #expect(m.alertHiTemp      == 1)
         #expect(m.alertLoTemp      == 1)
         #expect(m.alertNotLocked   == 1)
-        #expect(m.alertIllegalConf == 1)
     }
 
     // MARK: - Multi-PID response (adapter may send multiple PIDs in one burst)
@@ -277,6 +275,66 @@ struct CANParsingTests {
         m.parseCANResponse("62DD83C80562DD84A800")
         #expect(abs(m.rawPackVoltage - 148.0) < 0.001)
         #expect(abs(m.rawPackCurrent - 16.8)  < 0.001)
+    }
+
+    // MARK: - Combo PID DD90  (multi-frame, AT H0 output: "00D" byte count, "0:" / "1:" lines)
+
+    @Test("DD90 combo — bench capture, all five values")
+    func comboBenchCapture() {
+        // Captured on the bench: 48.1 V, 0.0 A, cell min 2.6691 V, cell max 2.6758 V, no faults.
+        // ELM327 AT H0 text, whitespace removed: byte count, line 0 (FF payload), line 1 (CF payload).
+        let m = makeManager()
+        m.parseCANResponse("00D0:62DD90E101001:00436886680000")
+        #expect(m.comboPIDAvailable)
+        #expect(abs(m.rawPackVoltage - 48.1)   < 0.001)
+        #expect(abs(m.rawPackCurrent - 0.0)    < 0.001)
+        #expect(abs(m.rawCellMin - 2.6691)     < 0.00001)
+        #expect(abs(m.rawCellMax - 2.6758)     < 0.00001)
+        #expect(m.mcuPackVoltage == "48.1 V")
+        #expect(m.cellMin == "2.6691 V")
+        #expect(m.hasReceivedStatus)
+        #expect(m.alertHVC == 0 && m.alertLVC == 0)
+    }
+
+    @Test("DD90 combo — negative current and fault bits")
+    func comboNegativeCurrentAndFaults() {
+        // 371.5 V (83 0E), -20.0 A (38 FF = 0xFF38), cell min 3.7210 V (5A 91), cell max 3.7480 V (68 92),
+        // status 0x0C00 = HVC | LVC (00 0C).
+        let m = makeManager()
+        m.parseCANResponse("00D0:62DD90830E381:FF5A916892000C")
+        #expect(abs(m.rawPackVoltage - 371.5) < 0.001)
+        #expect(abs(m.rawPackCurrent - (-20.0)) < 0.001)
+        #expect(abs(m.rawCellMin - 3.7210) < 0.00001)
+        #expect(abs(m.rawCellMax - 3.7480) < 0.00001)
+        #expect(m.lastComboStatus == 0x0C00)
+        #expect(m.alertHVC == 1)
+        #expect(m.alertLVC == 1)
+        #expect(m.alertHardware == 0)
+    }
+
+    @Test("DD90 combo — truncated reply (Consecutive Frame missing) is ignored")
+    func comboTruncated() {
+        let m = makeManager()
+        m.parseCANResponse("00D0:62DD90E10100")
+        #expect(!m.comboPIDAvailable)
+        #expect(m.rawPackVoltage == 0.0)
+    }
+
+    // MARK: - Firmware gate for combo polling
+
+    @Test("Combo polling is used only from the minimum firmware version")
+    func comboFirmwareGate() {
+        let m = makeManager()
+        m.rawVersionData = (1, 3, 7)
+        #expect(!m.usesComboPolling)
+        m.rawVersionData = (MCUConstants.minimumFirmwareMajor,
+                            MCUConstants.minimumFirmwareMinor,
+                            MCUConstants.minimumFirmwarePatch)
+        #expect(m.usesComboPolling)
+        m.rawVersionData = (1, 9, 0)
+        #expect(m.usesComboPolling)
+        m.rawVersionData = (0, 0, 0)   // before the version reply arrives
+        #expect(!m.usesComboPolling)
     }
 
     // MARK: - Unrecognised / garbage — no crash, no state change

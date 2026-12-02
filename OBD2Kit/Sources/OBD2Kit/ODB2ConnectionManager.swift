@@ -62,7 +62,6 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
     public var alertHiTemp = 0
     public var alertLoTemp = 0
     public var alertNotLocked = 0
-    public var alertIllegalConf = 0
 
     public var isBurstTesting = false
     public var burstSentCount = 0
@@ -82,6 +81,19 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
     public var lastComboCellMin: Double = 0
     public var lastComboCellMax: Double = 0
     public var lastComboStatus: Int = 0
+
+    /// True when the reported firmware (at or above the recommended minimum) supports DD 90.
+    public var supportsComboPolling: Bool {
+        rawVersionData >= (MCUConstants.minimumFirmwareMajor,
+                           MCUConstants.minimumFirmwareMinor,
+                           MCUConstants.minimumFirmwarePatch)
+    }
+
+    /// Set to poll with the individual PIDs even when the firmware supports DD 90 (bench comparison).
+    public var legacyPollingOverride: Bool = false
+
+    /// True when polling uses DD 90: supported by the firmware and not overridden.
+    public var usesComboPolling: Bool { supportsComboPolling && !legacyPollingOverride }
 
     private var centralManager: CBCentralManager?
     private var obdPeripheral: CBPeripheral?
@@ -319,7 +331,6 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
         self.alertHiTemp      = 0
         self.alertLoTemp      = 0
         self.alertNotLocked   = 0
-        self.alertIllegalConf = 0
 
         mockAlertTick = 0
         mockTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
@@ -351,7 +362,7 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
                 // Every 8 seconds toggle a random alert bit to demonstrate the alert UI
                 self.mockAlertTick += 1
                 if self.mockAlertTick % 8 == 0 {
-                    switch Int.random(in: 0...9) {
+                    switch Int.random(in: 0...8) {
                     case 0:  self.alertGroundFault  = self.alertGroundFault  == 0 ? 1 : 0
                     case 1:  self.alertHardware     = self.alertHardware     == 0 ? 1 : 0
                     case 2:  self.alertCCensus      = self.alertCCensus      == 0 ? 1 : 0
@@ -360,8 +371,7 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
                     case 5:  self.alertLVC          = self.alertLVC          == 0 ? 1 : 0
                     case 6:  self.alertHiTemp       = self.alertHiTemp       == 0 ? 1 : 0
                     case 7:  self.alertLoTemp       = self.alertLoTemp       == 0 ? 1 : 0
-                    case 8:  self.alertNotLocked    = self.alertNotLocked    == 0 ? 1 : 0
-                    default: self.alertIllegalConf  = self.alertIllegalConf  == 0 ? 1 : 0
+                    default: self.alertNotLocked    = self.alertNotLocked    == 0 ? 1 : 0
                     }
                 }
             }
@@ -502,14 +512,16 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
         let delay: TimeInterval
         switch currentInitStep {
         case 1:  delay = 1.5
-        case 14: delay = 0.5
+        case 15: delay = 0.5
         default: delay = 0.4
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
             switch self.currentInitStep {
             case 1:  self.sendCommand("AT Z")
             case 2:  self.sendCommand("AT E0")
-            case 3:  self.sendCommand("AT H1")
+            // Headers off for all firmware: the ELM327 then reassembles multi-frame replies (DD 90),
+            // and single-frame replies still parse because the parser searches for "62DDxx".
+            case 3:  self.sendCommand("AT H0")
             case 4:  self.sendCommand("AT ST FF")  // maximum bus-search timeout (~1s)
             case 5:  self.sendCommand("AT SP 6")
             case 6:  self.sendCommand("AT SH 7DF")
@@ -520,7 +532,8 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
             case 11: self.sendCommand(self.mcuSocReq)
             case 12: self.sendCommand(self.mcuCurKwhReq)
             case 13: self.sendCommand(self.mcuRunTimeReq)
-            case 14:
+            case 14: self.sendCommand(self.mcuTempReq)  // x-slow item: have a value before its first slot
+            case 15:
                 self.startAutomaticPolling()
             default: break
             }
@@ -571,29 +584,49 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
         guard isPollingActive, isConnected, !isBurstTesting, !waitingForResponse else { return }
 
         let cmd: String
-        switch pollTickCounter % 3 {
-        case 0:
-            cmd = mcuPackCurReq
-        case 1:
-            cmd = mcuPackVoltReq
-        default:
-            xSlowCounter += 1
-            if xSlowCounter % xSlowInterval == 0 {
+        if usesComboPolling {
+            // Combo mode: DD 90 (voltage, current, cell min/max, status) on every tick except
+            // every comboXSlowInterval-th, which services the x-slow queue instead.
+            let interval = MCUConstants.comboXSlowInterval
+            if pollTickCounter % interval == interval - 1 {
                 let xSlow = xSlowPollQueue
                 cmd = xSlow[xSlowQueueIndex % xSlow.count]
                 xSlowQueueIndex += 1
+                if isPollingMetricsRunning { pollingMetricsSlowCount += 1 }
             } else {
-                let slow = slowPollQueue
-                cmd = slow[slowQueueIndex % slow.count]
-                slowQueueIndex += 1
+                cmd = mcuComboReq
+                // One combo reply refreshes both fast-lane values.
+                if isPollingMetricsRunning {
+                    pollingMetricsCurrentCount += 1
+                    pollingMetricsVoltageCount += 1
+                }
             }
-        }
-        if isPollingMetricsRunning {
-            pollingMetricsTotalCount += 1
+            if isPollingMetricsRunning { pollingMetricsTotalCount += 1 }
+        } else {
             switch pollTickCounter % 3 {
-            case 0: pollingMetricsCurrentCount += 1
-            case 1: pollingMetricsVoltageCount += 1
-            default: pollingMetricsSlowCount += 1
+            case 0:
+                cmd = mcuPackCurReq
+            case 1:
+                cmd = mcuPackVoltReq
+            default:
+                xSlowCounter += 1
+                if xSlowCounter % xSlowInterval == 0 {
+                    let xSlow = xSlowPollQueue
+                    cmd = xSlow[xSlowQueueIndex % xSlow.count]
+                    xSlowQueueIndex += 1
+                } else {
+                    let slow = slowPollQueue
+                    cmd = slow[slowQueueIndex % slow.count]
+                    slowQueueIndex += 1
+                }
+            }
+            if isPollingMetricsRunning {
+                pollingMetricsTotalCount += 1
+                switch pollTickCounter % 3 {
+                case 0: pollingMetricsCurrentCount += 1
+                case 1: pollingMetricsVoltageCount += 1
+                default: pollingMetricsSlowCount += 1
+                }
             }
         }
         pollTickCounter += 1
@@ -802,7 +835,6 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
         alertHiTemp      = 0
         alertLoTemp      = 0
         alertNotLocked   = 0
-        alertIllegalConf = 0
 
         isChargingAllowed = false
         isChargePlugConnected = false
@@ -1051,7 +1083,7 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
             let trimmed = res.trimmingCharacters(in: .whitespacesAndNewlines)
             print("[elm error] step=\(currentInitStep) '\(trimmed)'")
             logMessage("[elm] \(trimmed)")
-            if currentInitStep < 14 {
+            if currentInitStep < 15 {
                 advanceHandshake()
             } else {
                 pollingWatchdog?.cancel()
@@ -1076,6 +1108,21 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
     }
 
     // MARK: - CAN Response Parsing
+
+    /// Decodes the 16-bit BMS fault word into the individual alert flags.
+    private func applyStatusWord(_ status16: Int) {
+        alertGroundFault  = (status16 & MCUConstants.AlertMask.groundFault)  != 0 ? 1 : 0
+        alertHardware     = (status16 & MCUConstants.AlertMask.hardware)     != 0 ? 1 : 0
+        alertCCensus      = (status16 & MCUConstants.AlertMask.cCensus)      != 0 ? 1 : 0
+        alertTCensus      = (status16 & MCUConstants.AlertMask.tCensus)      != 0 ? 1 : 0
+        alertHVC          = (status16 & MCUConstants.AlertMask.hvc)          != 0 ? 1 : 0
+        alertLVC          = (status16 & MCUConstants.AlertMask.lvc)          != 0 ? 1 : 0
+        alertHiTemp       = (status16 & MCUConstants.AlertMask.hiTemp)       != 0 ? 1 : 0
+        alertLoTemp       = (status16 & MCUConstants.AlertMask.loTemp)       != 0 ? 1 : 0
+        alertNotLocked    = (status16 & MCUConstants.AlertMask.notLocked)    != 0 ? 1 : 0
+        hasReceivedStatus = true
+    }
+
 
     internal func parseCANResponse(_ clean: String) {
         let getVal = { (sub: String) -> Int? in
@@ -1137,17 +1184,7 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
 
         if let r = clean.range(of: self.mcuStatusResp),
            let status16 = Int(String(clean[r.upperBound..<clean.index(r.upperBound, offsetBy: 4)]), radix: 16) {
-            self.alertGroundFault  = (status16 & MCUConstants.AlertMask.groundFault)  != 0 ? 1 : 0
-            self.alertHardware     = (status16 & MCUConstants.AlertMask.hardware)     != 0 ? 1 : 0
-            self.alertCCensus      = (status16 & MCUConstants.AlertMask.cCensus)      != 0 ? 1 : 0
-            self.alertTCensus      = (status16 & MCUConstants.AlertMask.tCensus)      != 0 ? 1 : 0
-            self.alertHVC          = (status16 & MCUConstants.AlertMask.hvc)          != 0 ? 1 : 0
-            self.alertLVC          = (status16 & MCUConstants.AlertMask.lvc)          != 0 ? 1 : 0
-            self.alertHiTemp       = (status16 & MCUConstants.AlertMask.hiTemp)       != 0 ? 1 : 0
-            self.alertLoTemp       = (status16 & MCUConstants.AlertMask.loTemp)       != 0 ? 1 : 0
-            self.alertNotLocked    = (status16 & MCUConstants.AlertMask.notLocked)    != 0 ? 1 : 0
-            self.alertIllegalConf  = (status16 & MCUConstants.AlertMask.illegalConf)  != 0 ? 1 : 0
-            self.hasReceivedStatus = true
+            applyStatusWord(status16)
         }
 
         for did in [mcuCellMinResp, mcuCellMaxResp, mcuCellAvgResp, mcuStdDevResp] {
@@ -1180,6 +1217,7 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
            let byteB = UInt8(String(clean[clean.index(r.upperBound, offsetBy: 2)..<clean.index(r.upperBound, offsetBy: 4)]), radix: 16) {
             self.rawMcuHighTemp = Double(Int8(bitPattern: byteA))
             self.rawMcuLowTemp  = Double(Int8(bitPattern: byteB))
+            if currentInitStep == 14 { advanceHandshake() }
         }
 
         if let v = getVal(mcuMaxKwhResp) {
@@ -1216,6 +1254,17 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
                 self.lastComboCellMax = Double(UInt16(d6) | (UInt16(d7) << 8)) * 0.0001
                 self.lastComboStatus  = Int(UInt16(d8) | (UInt16(d9) << 8))
                 self.comboPIDAvailable = true
+
+                // The combo reply refreshes the same values the individual PIDs do.
+                self.rawPackVoltage = self.lastComboVoltage
+                self.mcuPackVoltage = String(format: "%.1f V", self.rawPackVoltage)
+                self.rawPackCurrent = self.lastComboCurrent
+                self.mcuPackCurrent = String(format: "%.1f A", self.rawPackCurrent)
+                self.rawCellMin = self.lastComboCellMin
+                self.cellMin    = String(format: "%.4f V", self.rawCellMin)
+                self.rawCellMax = self.lastComboCellMax
+                self.cellMax    = String(format: "%.4f V", self.rawCellMax)
+                self.applyStatusWord(self.lastComboStatus)
             }
         }
     }
