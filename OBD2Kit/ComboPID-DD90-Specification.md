@@ -141,7 +141,7 @@ Data bytes (little-endian):
 ```
 d[0] = 0x83  d[1] = 0x0E   ← voltage  3715  (÷10 = 371.5 V)
 d[2] = 0xF3  d[3] = 0x00   ← current   243  (÷10 = 24.3 A)
-d[4] = 0x54  d[5] = 0x91   ← cellMin 37210  (÷10000 = 3.721 V)
+d[4] = 0x5A  d[5] = 0x91   ← cellMin 37210  (÷10000 = 3.721 V)
 d[6] = 0x68  d[7] = 0x92   ← cellMax 37480  (÷10000 = 3.748 V)
 d[8] = 0x00  d[9] = 0x00   ← status    0x0000 (no faults)
 ```
@@ -158,7 +158,7 @@ d[8] = 0x00  d[9] = 0x00   ← status    0x0000 (no faults)
 
 **Consecutive Frame 1:**
 ```
-21  00  54  91  68  92  00  00
+21  00  5A  91  68  92  00  00
 ```
 
 ---

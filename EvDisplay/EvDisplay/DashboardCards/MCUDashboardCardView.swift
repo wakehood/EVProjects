@@ -45,7 +45,7 @@ struct MCUDashboardCardView: View {
         manager.alertCCensus == 1    || manager.alertTCensus == 1   ||
         manager.alertHVC == 1        || manager.alertLVC == 1       ||
         manager.alertHiTemp == 1     || manager.alertLoTemp == 1    ||
-        manager.alertNotLocked == 1  || manager.alertIllegalConf == 1
+        manager.alertNotLocked == 1
     }
 
     var body: some View {
@@ -78,7 +78,7 @@ struct MCUDashboardCardView: View {
         .alert("Firmware Update Recommended", isPresented: $showingFirmwareAlert) {
             Button("OK", role: .cancel) { }
         } message: {
-            Text("MCU firmware \(manager.mcuVersion) is below the recommended version \(MCUConstants.minimumFirmwareString). The app will work but some fields, such as available energy, may not display. Please update the MCU firmware for the best experience.")
+            Text("MCU firmware \(manager.mcuVersion) is below the recommended version \(MCUConstants.minimumFirmwareString). The app will work, but updating the MCU firmware gives faster, more consistent readings.")
         }
         .onChange(of: manager.hasReceivedStatus) { _, received in
             if received && manager.firmwareTooOld {

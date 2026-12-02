@@ -29,7 +29,6 @@ struct HealthDashboardCardView: View {
         if manager.alertHiTemp == 1 { alerts.append("High Temperature") }
         if manager.alertLoTemp == 1 { alerts.append("Low Temperature") }
         if manager.alertNotLocked == 1 { alerts.append("Config Not Locked") }
-        if manager.alertIllegalConf == 1 { alerts.append("Illegal Config") }
         return alerts
     }
     
@@ -75,10 +74,6 @@ struct HealthDashboardCardView: View {
              manager.alertNotLocked == 1,
              "Discovered cells are not locked.",
              "All detected cells are configured and locked."),
-            ("Illegal Config",
-             manager.alertIllegalConf == 1,
-             "Unsupported architecture.",
-             "Valid configured architecture.")
         ]
     }
     
