@@ -1,10 +1,10 @@
-# OBD2ConnectionManager — Polling Architecture Review
+# OBD2ConnectionManager — Polling Architecture
 
 ## Background
 
-The app communicates with a custom MCU (battery management controller) via an ELM327 Bluetooth LE adapter.
+The apps communicate with a custom MCU (battery management controller) via an ELM327 Bluetooth LE adapter.
 The ELM327 bridges BLE to a CAN bus using the UDS (ISO 14229) protocol — specifically service 0x22
-(Read Data By Identifier) for custom PIDs in the DD8x range, and standard OBD2 mode 0x01 for generic PIDs.
+(Read Data By Identifier) for custom PIDs in the `DD xx` range, plus standard OBD2 mode 0x01 for MCU run time.
 
 ---
 
@@ -12,143 +12,171 @@ The ELM327 bridges BLE to a CAN bus using the UDS (ISO 14229) protocol — speci
 
 The ELM327 is a single-threaded serial adapter. It processes **one command at a time**:
 
-1. Host sends a command (e.g., `22 DD 84`)
+1. Host sends a command (e.g., `22 DD 90`)
 2. ELM327 queries the CAN bus and waits for the ECU response
 3. ELM327 returns the response (terminated with `>`) over BLE
 4. Only then is it ready for the next command
 
 Sending a second command before the `>` prompt arrives **interrupts** the in-progress bus search.
-The adapter responds with `STOPPED` — the exact symptom we worked around with the response gate
-(`waitingForResponse` flag introduced in a previous revision).
+The adapter responds with `STOPPED`. The manager therefore never has more than one request outstanding.
 
-**Conclusion: true batching or pipelining of requests is not possible with the ELM327.**
+**Conclusion: batching or pipelining of requests is not possible with the ELM327.** Throughput is
+bounded by round-trip time, about 300 ms in real-world use over BLE. The way to get more data per
+second is to put more values in each reply, which is what the combo PID DD 90 does.
 
 ---
 
-## Current Architecture (Timer-Driven)
+## Architecture: Event-Driven, Response-Chained
+
+There is no polling timer. Each reply triggers the next request:
 
 ```
-┌─────────────────────────────────────────┐
-│  Timer fires every 0.80 s               │
-│    ↓                                    │
-│  if !waitingForResponse → send command  │
-│    ↓                                    │
-│  BLE + CAN round-trip  (~100–200 ms)    │
-│    ↓                                    │
-│  Response received → parse → clear gate │
-│    ↓                                    │
-│  IDLE until next timer tick             │
-└─────────────────────────────────────────┘
+┌─────────────────────────────────────────────────┐
+│  Reply received (or watchdog timeout)           │
+│    ↓                                            │
+│  Parse reply → clear response gate              │
+│    ↓                                            │
+│  sendNextPollingCommand(): pick next request    │
+│    ↓                                            │
+│  Send; set gate; arm 2 s watchdog               │
+│    ↓                                            │
+│  BLE + CAN round-trip (~300 ms)                 │
+│    ↓                                            │
+│  Reply received → repeat                        │
+└─────────────────────────────────────────────────┘
 ```
 
-### Polling queue (6-slot rotation)
+`sendNextPollingCommand()` is called from:
 
-| Slot | Command        | PID    | Value              | Update rate* |
-|------|----------------|--------|--------------------|-------------|
-| 0    | `22 DD 83`     | DD83   | Pack Voltage       | ~4.8 s      |
-| 1    | `22 DD 84`     | DD84   | Pack Current       | ~4.8 s      |
-| 2a   | `01 1F`        | —      | MCU Run Time       | ~19 s       |
-| 2b   | `22 DD 85`     | DD85   | State of Charge    | ~19 s       |
-| 2c   | `22 DD 81`     | DD81   | Alerts/Status      | ~19 s       |
-| 3    | `22 DD 86–89`  | DD86–9 | Cell V (min/max/mean/σ) | ~19 s  |
-| 4    | `22 DD 8C`     | DD8C   | MCU Temp (Hi/Lo)   | ~4.8 s      |
-| 5    | `22 DD 8E`     | DD8E   | Current kWh        | ~4.8 s      |
+- `peripheral(_:didUpdateValueFor:)` after a reply is parsed
+- ELM327 error and `STOPPED` replies (so a `NO DATA` doesn't stall the chain)
+- the 2 s watchdog, to recover from a dropped reply
+- `startAutomaticPolling()`, to send the first request
 
-*Worst-case at 0.80 s/slot with 150 ms average round-trip. Actual is better on average
-but can reach these numbers when the BLE link is congested.
+**Response gate.** `sendCommand` sets `waitingForResponse` and a 1.5 s safety timeout. Any reply
+clears it. `sendNextPollingCommand()` does nothing while the gate is set.
 
-### Problem
-
-Pack current (DD84) — the most safety-critical real-time value — only updates every ~4.8 s
-under the current scheme. In practice this feels sluggish on the display.
+**Run time** is read once in the handshake and then driven by a local 1-second timer. It is not polled.
 
 ---
 
-## Root Cause: Timer Is the Bottleneck
+## Two Polling Modes
 
-The 0.80 s interval was chosen conservatively to avoid STOPPED errors before the response gate
-was introduced. Now that the gate exists, the timer serves no throttling purpose — it just
-introduces up to 800 ms of dead idle time between commands.
+The mode is chosen on every tick from the firmware version read in the handshake.
+`MCUConstants.minimumFirmware*` (currently V1.3.8) is both the "update recommended" warning
+threshold and the first version with DD 90.
 
-**Proof of concept:** the burst test (DD84 rapid-fire mode) already demonstrates ~5–10
-round-trips/sec using pure event-driven chaining with no timer at all.
-
----
-
-## Proposed Architecture (Event-Driven / Response-Chained)
-
-Replace the periodic `Timer` with a **send-on-response** chain:
+### Combo mode (firmware at or above the minimum)
 
 ```
-┌─────────────────────────────────────────────┐
-│  Response received (or watchdog timeout)    │
-│    ↓                                        │
-│  Immediately send next queued command       │
-│    ↓                                        │
-│  Arm watchdog (~1.5 s safety timeout)       │
-│    ↓                                        │
-│  BLE + CAN round-trip  (~100–200 ms)        │
-│    ↓                                        │
-│  Response received → parse → repeat         │
-└─────────────────────────────────────────────┘
+tick 0 … 98   →  DD 90   (voltage, current, cell min, cell max, status word)
+tick 99       →  x-slow item, rotating: DD 85 (SOC) / DD 8E (kWh) / DD 8C (temperature)
+tick 100 …    →  repeat
 ```
 
-No idle time. Cycle time becomes purely a function of BLE + CAN latency.
+| Value | Refresh (at ~300 ms/tick) |
+|-------|---------------------------|
+| Pack voltage, pack current | about every 300 ms (~3.3 Hz) |
+| Cell min, cell max, status/alerts | about every 300 ms |
+| SOC, kWh, temperature | about every 90 s each (one slot every ~30 s) |
 
-### Expected improvement
+All five fast values in one reply come from the same measurement instant, so power (V × I) never
+mixes readings taken a tick apart. A combo reply updates the same properties the individual PIDs do
+(`rawPackVoltage`, `rawPackCurrent`, `rawCellMin/Max`, the alert flags).
 
-| Metric               | Current (timer) | Event-driven |
-|----------------------|-----------------|--------------|
-| Commands/sec         | ~1.2            | ~5–8         |
-| Pack current refresh | ~4.8 s          | ~1.0–1.5 s   |
-| All 6 slots/cycle    | ~5–6 s          | ~0.9–1.5 s   |
+### Individual-PID mode (older firmware; best effort)
 
----
-
-## Enhancement: Priority Lanes
-
-Not all values need the same refresh rate. A two-lane scheme gives fast data fast
-without starving slower data:
+A 3-slot cycle:
 
 ```
-Fast lane  (every cycle):  DD83 (voltage),  DD84 (current)
-Slow lane  (every N fast cycles):
-    01 1F  (runtime)       — every 10 cycles
-    DD85   (SOC)           — every 10 cycles
-    DD81   (alerts)        — every 5 cycles
-    DD8C   (temp)          — every 5 cycles
-    DD8E   (kWh)           — every 5 cycles
-    DD86–89 (cell V)       — every 5 cycles, rotating one per cycle
+slot 0: DD 84 (current)
+slot 1: DD 83 (voltage)
+slot 2: slow queue [DD 81 status, DD 86 cell min, DD 87 cell max], rotating,
+        with an x-slow item [DD 85, DD 8E, DD 8C] every 67th slow slot
 ```
 
-At ~6 commands/sec this gives:
-- Voltage & current: **~300 ms** refresh
-- Alerts & temp: **~1 s** refresh
-- SOC & runtime: **~2 s** refresh
+At ~300 ms per request, voltage and current refresh about every 900 ms, and cell values and status
+about every 2.7 s.
+
+### Choosing the mode
+
+| Property | Meaning |
+|----------|---------|
+| `supportsComboPolling` | firmware version is at or above `minimumFirmware` (false until the version reply arrives) |
+| `legacyPollingOverride` | set to force individual-PID polling on newer firmware, for comparison |
+| `usesComboPolling` | `supportsComboPolling && !legacyPollingOverride` |
 
 ---
 
-## Implementation Notes
+## Handshake
 
-- The `waitingForResponse` gate and `responseTimeoutTask` watchdog already exist and can be reused.
-- `pollingTimer` and `Timer.scheduledTimer` can be removed entirely.
-- The new `sendNextPollingCommand()` method would be called from:
-  - `peripheral(_:didUpdateValueFor:)` after parsing (replacing the current timer tick)
-  - The watchdog timeout callback (to recover from dropped responses)
-  - `startAutomaticPolling()` to kick off the first command
-- The burst test already uses this exact pattern and can serve as a reference implementation.
-- No changes to the BLE layer, handshake sequence, or parsing logic are needed.
+| Step | Command | Purpose |
+|------|---------|---------|
+| 1 | `AT Z` | Reset adapter |
+| 2 | `AT E0` | Echo off |
+| 3 | `AT H0` | Headers off |
+| 4 | `AT ST FF` | Maximum bus timeout |
+| 5 | `AT SP 6` | ISO 15765-4 CAN, 11-bit, 500 kbit/s |
+| 6 | `AT SH 7DF` | Functional (broadcast) request address |
+| 7 | `22 DD 80` | Firmware version (decides the polling mode) |
+| 8–9 | `22 DD 8A`, `22 DD 8B` | High / low voltage cutoffs |
+| 10 | `22 DD 8D` | Pack capacity |
+| 11 | `22 DD 85` | SOC (so it has a value before its first x-slow slot) |
+| 12 | `22 DD 8E` | Current energy |
+| 13 | `01 1F` | Run time (seeds the local timer) |
+| 14 | `22 DD 8C` | Temperature |
+| 15 | — | Start automatic polling |
+
+`AT H0` is used for all firmware. Single-frame replies still parse because the parser searches for
+`62DDxx` wherever it appears in the reply.
 
 ---
 
-## Files Affected
+## Multi-Frame Replies (DD 90)
 
-| File | Change |
-|------|--------|
-| `OBD2Kit/Sources/OBD2Kit/ODB2ConnectionManager.swift` | Replace timer loop with event-driven chain; add priority queue |
-| `PanlongBlB04/PanlongBlB04/ContentView.swift` | No changes needed |
-| `EvDisplay` app views | No changes needed |
+DD 90 returns 13 bytes, which does not fit in one CAN frame, so the reply is a First Frame plus one
+Consecutive Frame (ISO 15765-2):
+
+```
+7DF  03 22 DD 90                    request
+7E8  10 0D 62 DD 90 d0 d1 d2        First Frame (6 payload bytes)
+7E0  30 0F 02                       Flow Control from the ELM327 (default; sent automatically)
+7E8  21 d3 d4 d5 d6 d7 d8 d9        Consecutive Frame (7 payload bytes)
+```
+
+- The ELM327 sends the Flow Control itself, to `0x7E0` (`0x7E8 − 8`). The MCU's CAN receive filter
+  must accept `0x7E0` as well as `0x7DF`.
+- With `AT H0` the adapter strips the CAN IDs and PCI bytes and prints a byte count and numbered lines:
+
+  ```
+  00D
+  0: 62 DD 90 E1 01 00
+  1: 00 43 68 86 68 00 00
+  >
+  ```
+
+- After removing whitespace the parser strips each `n:` marker, finds `62DD90`, and reads the 10
+  data bytes as five little-endian 16-bit values.
+- A truncated reply (First Frame only, no `1:` line) is ignored by the parser. The gate still clears
+  and polling continues.
+
+Byte layout, scaling and the full frame exchange are in `ComboPID-DD90-Specification.md`.
 
 ---
 
-*Document prepared for architectural review — no code changes have been made yet.*
+## Developer Tools in the Manager
+
+- **Burst test** (`startBurstTest()`) — rapid-fire DD 84 requests for 60 s to measure raw round-trip throughput.
+- **Polling cadence metrics** (`startPollingMetricsTest(duration:)`) — counts dispatches per lane over a window. In combo mode each DD 90 counts toward both the current and voltage counters.
+- **`pinFlowControl()`** — bench aid that pins the ELM327's Flow Control frame to `7E0` with `30 00 00`.
+
+The Panlong test app no longer has buttons for these; they remain in the manager.
+
+---
+
+## History
+
+The original design polled one PID every 0.80 s from a timer, which gave a ~4.8 s update for pack
+current. Replacing the timer with the response-chained loop, then moving to a three-tier queue and
+finally the DD 90 combo PID, took pack current and voltage to ~300 ms. Earlier measurements and the
+performance comparison are in `PollingCadenceTestResults.docx` and `ComboPID-PerformanceComparison.csv`.

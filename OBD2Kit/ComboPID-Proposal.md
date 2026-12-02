@@ -23,7 +23,7 @@ Add a new firmware PID — **DD 90** — that returns five 16-bit values in a si
 | 2–3 | Pack current | Int16, little-endian | ÷ 10 → Amps (signed) | DD 84 |
 | 4–5 | Cell minimum | UInt16, little-endian | ÷ 10000 → Volts | DD 86 |
 | 6–7 | Cell maximum | UInt16, little-endian | ÷ 10000 → Volts | DD 87 |
-| 8–9 | Fault status word | UInt16, little-endian | bitmask | DD 8F |
+| 8–9 | Fault status word | UInt16, little-endian | bitmask | DD 81 |
 
 The encoding for current matches the existing DD 84 formula: `((signed(B) × 256) + A) / 10`, which is a standard little-endian signed Int16. All five values are the same 2-byte width, making the packing straightforward and uniform.
 
@@ -47,7 +47,7 @@ The 10-byte combo response fits exactly within a **2-frame exchange** (First Fra
 ```
 Tick % 3 == 0  →  DD 84  (pack current)
 Tick % 3 == 1  →  DD 83  (pack voltage)
-Tick % 3 == 2  →  slow slot: DD 8F / DD 86 / DD 87, rotating
+Tick % 3 == 2  →  slow slot: DD 81 / DD 86 / DD 87, rotating
                    every 67 slow slots: x-slow: DD 85 / DD 8E / DD 8C
 ```
 
@@ -92,7 +92,7 @@ No changes are needed until the firmware is confirmed. When DD 90 is available:
 4. Remove `slowPollQueue`, `slowQueueIndex`, `xSlowCounter` (no longer needed).
 5. Update the `PollingCadenceSimulationTests` to reflect the new architecture.
 
-The existing individual PIDs (DD 83, DD 84, DD 86, DD 87, DD 8F) can remain in the firmware for diagnostic use by the Panlong test app.
+The existing individual PIDs (DD 81, DD 83, DD 84, DD 86, DD 87) can remain in the firmware for diagnostic use by the Panlong test app.
 
 ---
 

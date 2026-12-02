@@ -24,7 +24,7 @@ Total data: 5 × 2 bytes = **10 bytes**, all little-endian (LSB first).
 | 2–3    | 2    | Int16   | ÷ 10 → A     | Pack current (signed) | DD 84   |
 | 4–5    | 2    | UInt16  | ÷ 10000 → V  | Cell min voltage  | DD 86        |
 | 6–7    | 2    | UInt16  | ÷ 10000 → V  | Cell max voltage  | DD 87        |
-| 8–9    | 2    | UInt16  | bitmask      | Fault status word | DD 8F        |
+| 8–9    | 2    | UInt16  | bitmask      | Fault status word | DD 81        |
 
 **Little-endian note:** LSB is transmitted first. For a value of 3715 (= 371.5 V):
 - Byte 0 (LSB) = 0x83
@@ -242,7 +242,7 @@ Decoded: 48.1 V, 0.0 A, cell min 2.6691 V, cell max 2.6758 V, status 0x0000.
 
 ## Notes
 
-- **Existing PIDs unchanged.** DD 83, DD 84, DD 86, DD 87, DD 8F remain in the firmware
+- **Existing PIDs unchanged.** DD 81, DD 83, DD 84, DD 86, DD 87 remain in the firmware
   for backwards compatibility and diagnostic use.
 - **App change required.** The app will switch from `AT H1` to `AT H0` in the handshake.
   The ELM327 then delivers the reassembled payload (in the numbered-line format above)
