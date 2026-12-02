@@ -1,7 +1,8 @@
 # Xcode build output
 build/
 DerivedData/
-*.xcuserdata/
+xcuserdata/
+*.xcuserstate
 *.xcworkspace/xcuserdata/
 *.xcworkspace/xcshareddata/IDEWorkspaceChecks.plist
 
