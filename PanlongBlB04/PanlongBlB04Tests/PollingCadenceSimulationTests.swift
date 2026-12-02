@@ -187,4 +187,45 @@ final class PollingCadenceSimulationTests: XCTestCase {
         }
         print("  ────────────────────────────────────────────────────────")
     }
+
+    // MARK: - Combo polling (firmware with DD 90)
+
+    /// Simulates the combo scheduling in sendNextPollingCommand: DD 90 on every tick except every
+    /// `xSlowInterval`-th, which services the x-slow queue. Mirrors MCUConstants.comboXSlowInterval.
+    private func simulateCombo(ticks: Int, xSlowInterval: Int, xSlowQueue: [String])
+        -> (comboCount: Int, xSlowCounts: [String: Int]) {
+        var comboCount = 0
+        var xSlowCounts: [String: Int] = [:]
+        var xSlowIndex = 0
+        for tick in 0..<ticks {
+            if tick % xSlowInterval == xSlowInterval - 1 {
+                xSlowCounts[xSlowQueue[xSlowIndex % xSlowQueue.count], default: 0] += 1
+                xSlowIndex += 1
+            } else {
+                comboCount += 1
+            }
+        }
+        return (comboCount, xSlowCounts)
+    }
+
+    func testComboCadence() {
+        let ticks = 3_000
+        let interval = 100
+        let queue = ["SOC", "curKwh", "temp"]
+        let r = simulateCombo(ticks: ticks, xSlowInterval: interval, xSlowQueue: queue)
+
+        // 3,000 ticks: 30 x-slow slots (10 per item), 2,970 combo requests.
+        XCTAssertEqual(r.comboCount, 2_970)
+        for name in queue { XCTAssertEqual(r.xSlowCounts[name], 10, name) }
+
+        let secPerTick = 0.3
+        let totalSec = Double(ticks) * secPerTick
+        let comboHz = Double(r.comboCount) / totalSec
+        let xSlowSecPerItem = Double(interval * queue.count) * secPerTick
+        print("")
+        print("COMBO  (DD 90 + x-slow every \(interval) ticks) at 300 ms/tick")
+        print("  Voltage/current/cell min/max/status: \(String(format: "%.2f", comboHz)) Hz  (every \(String(format: "%.0f", 1000 / comboHz)) ms)")
+        print("  X-slow items (SOC, kWh, temp): ~\(String(format: "%.0f", xSlowSecPerItem)) s per item")
+        XCTAssertEqual(xSlowSecPerItem, 90, accuracy: 0.001)
+    }
 }
