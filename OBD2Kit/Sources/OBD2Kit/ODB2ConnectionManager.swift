@@ -76,6 +76,13 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
     public var pollingMetricsVoltageCount = 0
     public var pollingMetricsSlowCount = 0
 
+    public var comboPIDAvailable: Bool = false
+    public var lastComboVoltage: Double = 0
+    public var lastComboCurrent: Double = 0
+    public var lastComboCellMin: Double = 0
+    public var lastComboCellMax: Double = 0
+    public var lastComboStatus: Int = 0
+
     private var centralManager: CBCentralManager?
     private var obdPeripheral: CBPeripheral?
     private var scanTimeoutTask: DispatchWorkItem?
@@ -85,13 +92,10 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
     private var rxCharacteristic: CBCharacteristic?
     private var incomingBuffer = ""
     private var currentInitStep = 0
-    // Response gate: tracks which PID we're waiting on.
-    // An arriving message only clears the gate if its prefix matches pendingResponsePrefix.
-    // Autonomous (unsolicited) messages are parsed for data but leave the gate intact.
+    // Response gate: set when a command is sent, cleared when a reply (or the timeout) arrives.
     private var waitingForResponse = false
-    private var pendingResponsePrefix: String? = nil
     private var responseTimeoutTask: DispatchWorkItem?
-    private var isPollingActive = false
+    public private(set) var isPollingActive = false
     private var pollingWatchdog: DispatchWorkItem?
     private var pollTickCounter = 0
     private var slowQueueIndex = 0
@@ -253,7 +257,10 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
         get {(self.customServiceResp + self.mcuCurKwhPid).replacingOccurrences(of: " ", with: "")}
     }
 
-
+    //MCU Combo PID — multi-frame, AT H0 required (DD 90)
+    private let mcuComboPid: String  = "DD 90"
+    private var mcuComboReq: String  { customServiceReq + mcuComboPid }
+    private var mcuComboResp: String { (customServiceResp + mcuComboPid).replacingOccurrences(of: " ", with: "") }
 
     public init(isPreviewMock: Bool = false, autoConnect: Bool = true) {
         self.isPreviewMock = isPreviewMock
@@ -469,11 +476,9 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
             if !isBurstTesting {
                 logMessage("Sent: \(command)")
                 waitingForResponse = true
-                pendingResponsePrefix = expectedResponsePrefix(for: command)
                 responseTimeoutTask?.cancel()
                 let task = DispatchWorkItem { [weak self] in
                     self?.waitingForResponse = false
-                    self?.pendingResponsePrefix = nil
                 }
                 responseTimeoutTask = task
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: task)
@@ -487,27 +492,6 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
             if self.receivedLogs.count > 25 {
                 self.receivedLogs.removeFirst()
             }
-        }
-    }
-
-    private func expectedResponsePrefix(for command: String) -> String? {
-        switch command {
-        case mcuRunTimeReq:  return mcuRunTimeResp
-        case mcuVersionReq:  return mcuVersionResp
-        case mcuStatusReq:   return mcuStatusResp
-        case mcuPackVoltReq: return mcuPackVoltResp
-        case mcuPackCurReq:  return mcPackCurResp
-        case mcuSocReq:      return mcuSocResp
-        case mcuCellMinReq:  return mcuCellMinResp
-        case mcuCellMaxReq:  return mcuCellMaxResp
-        case mcuCellAvgReq:  return mcuCellAvgResp
-        case mcuStdDevReq:   return mcuStdDevResp
-        case mcuHvcReq:      return mcuHvcResp
-        case mcuLvcReq:      return mcuLvcResp
-        case mcuTempReq:     return mcuTempResp
-        case mcuMaxKwhReq:   return mcuMaxKwhResp
-        case mcuCurKwhReq:   return mcuCurKwhResp
-        default:             return nil  // AT commands and unknowns
         }
     }
 
@@ -551,6 +535,18 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
         xSlowQueueIndex = 0
         xSlowCounter = 0
         sendNextPollingCommand()
+    }
+
+    /// Test aid for multi-frame bring-up: pins the ELM327's Flow Control frame to
+    /// CAN ID 7E0, data 30 00 00 (CTS, block size 0, no separation delay), user-defined mode.
+    /// Sent one at a time with a pause so each "OK" is not merged with the next reply.
+    public func pinFlowControl() {
+        let commands = ["AT FC SH 7E0", "AT FC SD 30 00 00", "AT FC SM 1"]
+        for (i, cmd) in commands.enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.5) { [weak self] in
+                self?.sendCommand(cmd)
+            }
+        }
     }
 
     public func stopAutomaticPolling() {
@@ -812,6 +808,13 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
         isChargePlugConnected = false
         hasReceivedStatus = false
         scanTimedOut = false
+
+        comboPIDAvailable = false
+        lastComboVoltage  = 0
+        lastComboCurrent  = 0
+        lastComboCellMin  = 0
+        lastComboCellMax  = 0
+        lastComboStatus   = 0
     }
 
     // MARK: - Connection Timeout
@@ -942,7 +945,6 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
         }
         currentInitStep = 0
         waitingForResponse = false
-        pendingResponsePrefix = nil
         responseTimeoutTask?.cancel()
         let reason = error?.localizedDescription ?? "clean disconnect"
         print("[disconnect] \(reason)")
@@ -1021,7 +1023,6 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
         if res.contains("STOPPED") {
             waitingForResponse = false
             responseTimeoutTask?.cancel()
-            pendingResponsePrefix = nil
             if currentInitStep < 8 { advanceHandshake() }
             else { pollingWatchdog?.cancel(); sendNextPollingCommand() }
             return
@@ -1030,7 +1031,6 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
         if currentInitStep < 8 && (res.contains("OK") || res.contains("ELM327")) {
             waitingForResponse = false
             responseTimeoutTask?.cancel()
-            pendingResponsePrefix = nil
             advanceHandshake()
             return
         }
@@ -1051,7 +1051,6 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
             let trimmed = res.trimmingCharacters(in: .whitespacesAndNewlines)
             print("[elm error] step=\(currentInitStep) '\(trimmed)'")
             logMessage("[elm] \(trimmed)")
-            pendingResponsePrefix = nil
             if currentInitStep < 14 {
                 advanceHandshake()
             } else {
@@ -1068,27 +1067,11 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
             .replacingOccurrences(of: ">", with: "")
         parseCANResponse(clean)
 
-        // Only clear the response gate and advance the poll chain if this message answers
-        // the command we sent. Autonomous messages match a known PID but pendingResponsePrefix
-        // won't match — they get parsed above but must not disturb the pending request state.
-        let isSolicited: Bool
-        if let expected = pendingResponsePrefix {
-            isSolicited = clean.contains(expected)
-        } else {
-            isSolicited = true  // AT commands or no pending prefix — treat as solicited
-        }
-
-        if isSolicited {
-            waitingForResponse = false
-            responseTimeoutTask?.cancel()
-            pendingResponsePrefix = nil
-            if !isBurstTesting {
-                pollingWatchdog?.cancel()
-                sendNextPollingCommand()
-            }
-        } else {
-            logMessage("Autonomous: \(res)")
-            print("[autonomous] \(res)")
+        waitingForResponse = false
+        responseTimeoutTask?.cancel()
+        if !isBurstTesting {
+            pollingWatchdog?.cancel()
+            sendNextPollingCommand()
         }
     }
 
@@ -1207,6 +1190,33 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
         if let v = getVal(mcuCurKwhResp) {
             self.rawCurrentKwh = Double(v) * 0.1
             if currentInitStep == 12 { advanceHandshake() }
+        }
+
+        // DD 90 Combo PID — multi-frame, AT H0: "62DD90" + 10 LE bytes = 20 hex chars.
+        // With AT H0 the ELM327 prints a byte-count line ("00D") and numbered lines ("0: ...", "1: ...").
+        // After whitespace removal that is "00D0:62DD90xxxxxx1:xxxxxxxxxxxxxx", so strip each "n:" marker.
+        // With AT H1 the raw CAN headers break byte alignment instead — AT H0 is required.
+        let combo = clean.replacingOccurrences(of: "[0-9A-F]:", with: "", options: .regularExpression)
+        if let r = combo.range(of: mcuComboResp),
+           combo.distance(from: r.upperBound, to: combo.endIndex) >= 20 {
+            let base = r.upperBound
+            let hexAt = { (offset: Int) -> UInt8? in
+                let s = combo.index(base, offsetBy: offset)
+                let e = combo.index(base, offsetBy: offset + 2)
+                return UInt8(String(combo[s..<e]), radix: 16)
+            }
+            if let d0 = hexAt(0),  let d1 = hexAt(2),
+               let d2 = hexAt(4),  let d3 = hexAt(6),
+               let d4 = hexAt(8),  let d5 = hexAt(10),
+               let d6 = hexAt(12), let d7 = hexAt(14),
+               let d8 = hexAt(16), let d9 = hexAt(18) {
+                self.lastComboVoltage = Double(Int(Int16(bitPattern: UInt16(d0) | (UInt16(d1) << 8)))) * 0.1
+                self.lastComboCurrent = Double(Int(Int16(bitPattern: UInt16(d2) | (UInt16(d3) << 8)))) * 0.1
+                self.lastComboCellMin = Double(UInt16(d4) | (UInt16(d5) << 8)) * 0.0001
+                self.lastComboCellMax = Double(UInt16(d6) | (UInt16(d7) << 8)) * 0.0001
+                self.lastComboStatus  = Int(UInt16(d8) | (UInt16(d9) << 8))
+                self.comboPIDAvailable = true
+            }
         }
     }
 }

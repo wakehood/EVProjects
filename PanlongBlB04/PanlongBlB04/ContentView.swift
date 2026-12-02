@@ -126,6 +126,66 @@ struct OBD2DashboardView: View {
                     .frame(maxWidth: .infinity).padding(10).background(Color(.systemBackground)).cornerRadius(10)
 
 
+                    // DD90 Combo PID Test Card
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("DD90 Combo PID Test").font(.caption).foregroundColor(.mint).fontWeight(.bold)
+                            Spacer()
+                            Button("AT H0") { bluetoothManager.sendCommand("AT H0") }
+                                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                .padding(.horizontal, 6).padding(.vertical, 5)
+                                .background(bluetoothManager.isConnected ? Color.orange : Color.secondary.opacity(0.3))
+                                .foregroundColor(.white).cornerRadius(5)
+                                .disabled(!bluetoothManager.isConnected)
+                            Button("AT H1") { bluetoothManager.sendCommand("AT H1") }
+                                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                .padding(.horizontal, 6).padding(.vertical, 5)
+                                .background(bluetoothManager.isConnected ? Color.gray : Color.secondary.opacity(0.3))
+                                .foregroundColor(.white).cornerRadius(5)
+                                .disabled(!bluetoothManager.isConnected)
+                            Button("Send DD 90") { bluetoothManager.sendCommand("22 DD 90") }
+                                .font(.caption2).fontWeight(.bold).padding(8)
+                                .background(bluetoothManager.isConnected ? Color.mint : Color.secondary.opacity(0.3))
+                                .foregroundColor(.white).cornerRadius(6)
+                                .disabled(!bluetoothManager.isConnected)
+                        }
+                        // Test order: 1) Stop Polling  2) AT H0  3) Send DD 90. Resume when done.
+                        HStack {
+                            Button(bluetoothManager.isPollingActive ? "1. Stop Polling" : "Resume Polling") {
+                                if bluetoothManager.isPollingActive { bluetoothManager.stopAutomaticPolling() }
+                                else { bluetoothManager.startAutomaticPolling() }
+                            }
+                            .font(.caption2).fontWeight(.bold).padding(8)
+                            .background(!bluetoothManager.isConnected ? Color.secondary.opacity(0.3)
+                                        : bluetoothManager.isPollingActive ? Color.red : Color.green)
+                            .foregroundColor(.white).cornerRadius(6)
+                            .disabled(!bluetoothManager.isConnected)
+                            Text(bluetoothManager.isPollingActive ? "Polling running" : "Polling stopped")
+                                .font(.system(.caption2, design: .monospaced)).foregroundColor(.secondary)
+                            Spacer()
+                            Button("Pin FC 7E0") { bluetoothManager.pinFlowControl() }
+                                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                .padding(.horizontal, 6).padding(.vertical, 5)
+                                .background(bluetoothManager.isConnected ? Color.purple : Color.secondary.opacity(0.3))
+                                .foregroundColor(.white).cornerRadius(5)
+                                .disabled(!bluetoothManager.isConnected)
+                        }
+                        if bluetoothManager.comboPIDAvailable {
+                            HStack(spacing: 12) {
+                                ComboValueCell(label: "Voltage",  value: String(format: "%.1f V",  bluetoothManager.lastComboVoltage))
+                                ComboValueCell(label: "Current",  value: String(format: "%.1f A",  bluetoothManager.lastComboCurrent))
+                                ComboValueCell(label: "Cell Min", value: String(format: "%.4f V",  bluetoothManager.lastComboCellMin))
+                                ComboValueCell(label: "Cell Max", value: String(format: "%.4f V",  bluetoothManager.lastComboCellMax))
+                                ComboValueCell(label: "Status",   value: String(format: "0x%04X",  bluetoothManager.lastComboStatus))
+                            }
+                        } else {
+                            Text("No response yet — send with AT H0 active for parsed results")
+                                .font(.system(.caption2, design: .monospaced)).foregroundColor(.secondary)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10).background(Color(.systemBackground)).cornerRadius(10)
+
                     // BLE Peripheral Scanner — scan all BLE devices to diagnose adapter service UUIDs
                     BLEScanCard()
 
@@ -174,6 +234,16 @@ struct MetricRow: View {
             Spacer()
             Button(btn) { bm.sendCommand(cmd) }.font(.caption2).fontWeight(.bold).padding(8).background(bm.connectionStatus == "Connected" ? color : Color.secondary.opacity(0.3)).foregroundColor(.white).cornerRadius(6).disabled(bm.connectionStatus != "Connected")
         }.padding(10).background(Color(.systemBackground)).cornerRadius(10)
+    }
+}
+
+struct ComboValueCell: View {
+    let label: String; let value: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label).font(.system(size: 9)).foregroundColor(.secondary)
+            Text(value).font(.system(.caption2, design: .monospaced)).fontWeight(.bold)
+        }
     }
 }
 

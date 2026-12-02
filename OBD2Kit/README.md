@@ -2,7 +2,7 @@
 
 A Swift package for communicating with custom CAN bus devices via an ELM327-based Bluetooth Low Energy OBD2 adapter.
 
-OBD2Kit manages the full lifecycle of a BLE OBD2 connection: adapter discovery, ELM327 handshake, UDS/OBD2 polling, CAN response parsing, and detection of autonomous (unsolicited) CAN messages.
+OBD2Kit manages the full lifecycle of a BLE OBD2 connection: adapter discovery, ELM327 handshake, UDS/OBD2 polling, and CAN response parsing.
 
 ---
 
@@ -97,23 +97,7 @@ All PIDs use UDS service `22` (ReadDataByIdentifier) with custom DIDs in the `DD
 | `DD 8C` | MCU Temperature (Hi/Lo) | Slow |
 | `DD 8D` | Pack Max Capacity (kWh) | Handshake only |
 | `DD 8E` | Pack Current Energy (kWh) | Slow |
-| `DD 8F` | Ground Fault Monitor | Autonomous receive only |
-
----
-
-## Autonomous Message Handling
-
-The manager distinguishes between solicited responses (answers to poll requests) and autonomous messages (unsolicited frames from other devices on the bus).
-
-When a response arrives, the manager checks whether its PID prefix matches the pending request (`pendingResponsePrefix`). If it does not match, the frame is parsed for data but the response gate is left open and the poll chain is not advanced.
-
-Autonomous messages are logged to the console with an `[autonomous]` prefix and appear in `receivedLogs`.
-
-```
-[autonomous] 7E8 04 62 DD 8F 01 00 00 00
-```
-
-> **Hardware note:** The ELM327 only forwards CAN frames during its response window. Reliable delivery of autonomous messages from a separate CAN device requires a transparent BLE-CAN bridge. See `AsyncCAN-ArchitectureAnalysis.md` for options.
+| `DD 8F` | Ground Fault Monitor | Not polled |
 
 ---
 
