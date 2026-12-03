@@ -28,6 +28,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		CB1511AF30C0D586005DE4BE /* com.evdisplay.storekit */ = {isa = PBXFileReference; lastKnownFileType = text; path = com.evdisplay.storekit; sourceTree = "<group>"; };
 		CB34AD423007F73C001E51CE /* EvDisplay.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = EvDisplay.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		CB34AD4F3007F73E001E51CE /* EvDisplayTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = EvDisplayTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		CB34AD593007F73E001E51CE /* EvDisplayUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = EvDisplayUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -100,6 +101,7 @@
 		CB34AD393007F73C001E51CE = {
 			isa = PBXGroup;
 			children = (
+				CB1511AF30C0D586005DE4BE /* com.evdisplay.storekit */,
 				CB34AD443007F73C001E51CE /* EvDisplay */,
 				CB34AD523007F73E001E51CE /* EvDisplayTests */,
 				CB34AD5C3007F73E001E51CE /* EvDisplayUITests */,
@@ -431,11 +433,11 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = EvDisplay/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "EV Display";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "EvDisplay connects to your MCU via Bluetooth to display real-time vehicle telemetry including battery state of charge, motor speed, cell voltages, and system temperatures.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
-				INFOPLIST_KEY_UILaunchStoryboardName = "";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -465,11 +467,11 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = EvDisplay/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "EV Display";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription = "EvDisplay connects to your MCU via Bluetooth to display real-time vehicle telemetry including battery state of charge, motor speed, cell voltages, and system temperatures.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
-				INFOPLIST_KEY_UILaunchStoryboardName = "";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",

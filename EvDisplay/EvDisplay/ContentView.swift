@@ -2,11 +2,40 @@ import SwiftUI
 import OBD2Kit
 
 struct ContentView: View {
-    var body: some View { ProportionalDashboardView() }
+    @State private var entitlements = EntitlementManager()
+    @State private var showingUnlock = false
+
+    var body: some View {
+        Group {
+            switch entitlements.status {
+            case .loading:
+                Color.clear
+            case .trial(let daysLeft):
+                ProportionalDashboardView(trialDaysLeft: daysLeft) { showingUnlock = true }
+            case .purchased:
+                ProportionalDashboardView()
+            case .expired:
+                PaywallView()
+            }
+        }
+        .environment(entitlements)
+        .sheet(isPresented: $showingUnlock) {
+            PaywallView(onClose: { showingUnlock = false })
+                .environment(entitlements)
+        }
+        .onChange(of: entitlements.status) { _, newStatus in
+            if newStatus == .purchased { showingUnlock = false }
+        }
+        .task { await entitlements.refresh() }
+    }
 }
 
 struct ProportionalDashboardView: View {
     @State private var connectionManager = OBD2ConnectionManager(isPreviewMock: false)
+
+    /// Days left in the free trial; nil once purchased (hides the trial banner).
+    var trialDaysLeft: Int?
+    var onUnlockTap: () -> Void = {}
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -29,6 +58,9 @@ struct ProportionalDashboardView: View {
             MCUDashboardCardView()
                 .frame(height: max(geometry.size.height * 0.82, 520))
                 .padding([.horizontal, .top], sp)
+            trialBanner
+                .padding(.horizontal, sp)
+                .padding(.top, 8)
             #if DEBUG
             if !connectionManager.isPreviewMock {
                 busLog
@@ -51,6 +83,9 @@ struct ProportionalDashboardView: View {
                 .frame(width: totalWidth, height: cardH)
                 .padding(sp)
 
+            trialBanner
+                .padding(.horizontal, sp)
+                .padding(.bottom, sp)
             #if DEBUG
             if !connectionManager.isPreviewMock {
                 busLog
@@ -59,6 +94,15 @@ struct ProportionalDashboardView: View {
             #endif
         }
         .background(Color("Shadow Background"))
+    }
+
+    // MARK: - Trial banner
+    // Sits below the card (where the debug bus log goes) so it never takes space from the card.
+    @ViewBuilder private var trialBanner: some View {
+        if let trialDaysLeft {
+            TrialBanner(daysLeft: trialDaysLeft, action: onUnlockTap)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+        }
     }
 
     // MARK: - Bus console log

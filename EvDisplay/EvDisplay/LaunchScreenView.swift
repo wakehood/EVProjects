@@ -22,7 +22,7 @@ struct LaunchScreenView: View {
                     .shadow(color: Color.blue.opacity(0.45), radius: 28, x: 0, y: 10)
 
                 VStack(spacing: 14) {
-                    Text("EvDisplay")
+                    Text("EV Display")
                         .font(.system(size: 44, weight: .bold, design: .rounded))
                         .foregroundStyle(.white)
 
