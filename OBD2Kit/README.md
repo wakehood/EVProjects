@@ -77,6 +77,8 @@ After the handshake the manager polls in one of two modes, chosen by the firmwar
 
 Firmware below the minimum also triggers an "update recommended" warning in the apps. `legacyPollingOverride` forces the individual-PID loop on newer firmware, for comparison. `usesComboPolling` reports the mode in use.
 
+**Adapter fallback.** Some ELM327 adapters never send the ISO 15765-2 Flow Control frame, so a DD 90 reply arrives as a First Frame only and the pack and cell values never update. If the manager sees `MCUConstants.comboFailureLimit` (3) incomplete DD 90 replies in a row, it sets `multiFrameFallbackActive` and polls with the individual PIDs until the next connection. One complete reply resets the count. The apps show a one-time "Bluetooth Adapter Limitation" alert (EVDisplay) or an orange note in the Polling Mode card (Panlong). Unplugging and reconnecting the adapter, or using a different one, may restore combo polling.
+
 ---
 
 ## Supported PIDs
@@ -129,6 +131,14 @@ All properties are `@Observable` and update on the main actor.
 | `rawPackCapacityKwh` | `Double` | Nominal capacity |
 | `rawCurrentKwh` | `Double` | Present energy |
 | `rawAvailableEnergyKwh` | `Double` | Computed: SOC × capacity |
+
+### Polling Mode
+| Property | Type | Description |
+|----------|------|-------------|
+| `supportsComboPolling` | `Bool` | Firmware is at or above `minimumFirmware` |
+| `legacyPollingOverride` | `Bool` | Force individual-PID polling (comparison/testing) |
+| `multiFrameFallbackActive` | `Bool` | Adapter did not complete DD 90 replies; individual-PID polling in use |
+| `usesComboPolling` | `Bool` | Polling with DD 90 right now |
 
 ### Alert Flags
 `alertGroundFault`, `alertHardware`, `alertCCensus`, `alertTCensus`, `alertHVC`, `alertLVC`, `alertHiTemp`, `alertLoTemp`, `alertNotLocked` — each `Int`, `1` = active.

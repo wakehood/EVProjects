@@ -104,7 +104,8 @@ about every 2.7 s.
 |----------|---------|
 | `supportsComboPolling` | firmware version is at or above `minimumFirmware` (false until the version reply arrives) |
 | `legacyPollingOverride` | set to force individual-PID polling on newer firmware, for comparison |
-| `usesComboPolling` | `supportsComboPolling && !legacyPollingOverride` |
+| `multiFrameFallbackActive` | set when the adapter returned incomplete DD 90 replies several times in a row (see below); cleared on disconnect |
+| `usesComboPolling` | `supportsComboPolling && !legacyPollingOverride && !multiFrameFallbackActive` |
 
 ---
 
@@ -159,6 +160,22 @@ Consecutive Frame (ISO 15765-2):
   data bytes as five little-endian 16-bit values.
 - A truncated reply (First Frame only, no `1:` line) is ignored by the parser. The gate still clears
   and polling continues.
+
+### Adapter fallback
+
+Some ELM327 adapters (seen on the bench with a second adapter, same MCU, firmware and app) never send the
+Flow Control frame. The MCU sends its First Frame, waits for Flow Control, and no Consecutive Frame follows:
+the reply is truncated, each request waits out the adapter's ~1 s timeout, and the pack and cell values never
+update. Single-frame requests work fine on such an adapter, so the connection looks healthy.
+
+The parser counts consecutive truncated DD 90 replies. After `MCUConstants.comboFailureLimit` (3), it sets
+`multiFrameFallbackActive`, which makes `usesComboPolling` false, so polling continues with the individual PIDs.
+A complete reply resets the count. The flag clears on disconnect, so reconnecting (for example after
+unplugging the adapter) retries combo polling. The apps show a one-time alert (EVDisplay) or an orange note
+(Panlong).
+
+Only truncated replies count. Adapter errors such as `NO DATA` are not counted, and incomplete replies caused
+by a real bus interruption can also trigger the fallback until the next connection.
 
 Byte layout, scaling and the full frame exchange are in `ComboPID-DD90-Specification.md`.
 
