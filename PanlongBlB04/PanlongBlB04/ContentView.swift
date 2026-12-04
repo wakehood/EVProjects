@@ -95,6 +95,10 @@ struct OBD2DashboardView: View {
                         ))
                         .font(.caption)
                         .disabled(!bluetoothManager.supportsComboPolling)
+                        if bluetoothManager.multiFrameFallbackActive {
+                            Text("Adapter is not completing multi-frame replies — using individual PIDs")
+                                .font(.system(.caption2, design: .monospaced)).foregroundColor(.orange)
+                        }
                         if !bluetoothManager.supportsComboPolling {
                             Text("Firmware below \(MCUConstants.minimumFirmwareString) — combo polling not available")
                                 .font(.system(.caption2, design: .monospaced)).foregroundColor(.secondary)

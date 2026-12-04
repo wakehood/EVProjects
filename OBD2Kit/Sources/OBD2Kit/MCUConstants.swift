@@ -40,4 +40,8 @@ public enum MCUConstants {
     // three items refreshes about every 90 s.
     public static let comboXSlowInterval: Int = 100
 
+    // This many consecutive incomplete DD 90 replies (First Frame, no Consecutive Frame) means the
+    // adapter cannot complete multi-frame replies; polling falls back to the individual PIDs.
+    public static let comboFailureLimit: Int = 3
+
 }

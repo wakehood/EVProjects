@@ -93,7 +93,17 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
     public var legacyPollingOverride: Bool = false
 
     /// True when polling uses DD 90: supported by the firmware and not overridden.
-    public var usesComboPolling: Bool { supportsComboPolling && !legacyPollingOverride }
+    /// Set when the adapter returned incomplete DD 90 replies several times in a row (First Frame but
+    /// no Consecutive Frame), meaning it is not completing multi-frame transfers. Polling then falls
+    /// back to the individual PIDs until the next connection.
+    public var multiFrameFallbackActive: Bool = false
+    private var comboFailureCount = 0
+
+    /// True when polling uses DD 90: supported by the firmware, not overridden, and the adapter has
+    /// not shown that it cannot complete multi-frame replies.
+    public var usesComboPolling: Bool {
+        supportsComboPolling && !legacyPollingOverride && !multiFrameFallbackActive
+    }
 
     private var centralManager: CBCentralManager?
     private var obdPeripheral: CBPeripheral?
@@ -842,6 +852,8 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
         scanTimedOut = false
 
         comboPIDAvailable = false
+        comboFailureCount = 0
+        multiFrameFallbackActive = false
         lastComboVoltage  = 0
         lastComboCurrent  = 0
         lastComboCellMin  = 0
@@ -1236,7 +1248,16 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
         // With AT H1 the raw CAN headers break byte alignment instead — AT H0 is required.
         let combo = clean.replacingOccurrences(of: "[0-9A-F]:", with: "", options: .regularExpression)
         if let r = combo.range(of: mcuComboResp),
-           combo.distance(from: r.upperBound, to: combo.endIndex) >= 20 {
+           combo.distance(from: r.upperBound, to: combo.endIndex) < 20 {
+            // First Frame only: the Consecutive Frame never arrived (some adapters do not send the
+            // Flow Control frame). After several in a row, fall back to the individual PIDs.
+            comboFailureCount += 1
+            if comboFailureCount >= MCUConstants.comboFailureLimit && !multiFrameFallbackActive {
+                multiFrameFallbackActive = true
+                print("[combo] \(comboFailureCount) incomplete DD 90 replies in a row — adapter is not completing multi-frame replies; falling back to individual-PID polling")
+                logMessage("Adapter not completing multi-frame replies — using individual PIDs")
+            }
+        } else if let r = combo.range(of: mcuComboResp) {
             let base = r.upperBound
             let hexAt = { (offset: Int) -> UInt8? in
                 let s = combo.index(base, offsetBy: offset)
@@ -1254,6 +1275,7 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
                 self.lastComboCellMax = Double(UInt16(d6) | (UInt16(d7) << 8)) * 0.0001
                 self.lastComboStatus  = Int(UInt16(d8) | (UInt16(d9) << 8))
                 self.comboPIDAvailable = true
+                self.comboFailureCount = 0
 
                 // The combo reply refreshes the same values the individual PIDs do.
                 self.rawPackVoltage = self.lastComboVoltage

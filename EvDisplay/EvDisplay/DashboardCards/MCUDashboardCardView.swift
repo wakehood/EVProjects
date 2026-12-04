@@ -14,6 +14,7 @@ struct MCUDashboardCardView: View {
     @Environment(\.verticalSizeClass) private var vSizeClass
     @State private var showingHealth = false
     @State private var showingFirmwareAlert = false
+    @State private var showingAdapterAlert = false
     @State private var showingInfo = false
     @State private var longPressJustFired = false
 
@@ -80,9 +81,19 @@ struct MCUDashboardCardView: View {
         } message: {
             Text("MCU firmware \(manager.mcuVersion) is below the recommended version \(MCUConstants.minimumFirmwareString). The app will work, but updating the MCU firmware gives faster, more consistent readings.")
         }
+        .alert("Bluetooth Adapter Limitation", isPresented: $showingAdapterAlert) {
+            Button("OK", role: .cancel) { }
+        } message: {
+            Text("Your Bluetooth adapter is not passing multi-frame data, so the app has switched to single-request polling. Readings will update more slowly. Unplugging and reconnecting the adapter may help; if not, try a different adapter.")
+        }
         .onChange(of: manager.hasReceivedStatus) { _, received in
             if received && manager.firmwareTooOld {
                 showingFirmwareAlert = true
+            }
+        }
+        .onChange(of: manager.multiFrameFallbackActive) { _, active in
+            if active {
+                showingAdapterAlert = true
             }
         }
     }

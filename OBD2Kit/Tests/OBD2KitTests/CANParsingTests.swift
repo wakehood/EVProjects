@@ -320,6 +320,42 @@ struct CANParsingTests {
         #expect(m.rawPackVoltage == 0.0)
     }
 
+    // MARK: - Adapter fallback (First Frame with no Consecutive Frame)
+
+    // A reply from an adapter that never sends Flow Control: byte count, line 0 only.
+    private let firstFrameOnly = "00D0:62DD90E10100"
+    private let completeReply   = "00D0:62DD90E101001:00436886680000"
+
+    private func makeComboManager() -> OBD2ConnectionManager {
+        let m = makeManager()
+        m.rawVersionData = (MCUConstants.minimumFirmwareMajor,
+                            MCUConstants.minimumFirmwareMinor,
+                            MCUConstants.minimumFirmwarePatch)
+        return m
+    }
+
+    @Test("Repeated incomplete DD90 replies fall back to individual-PID polling")
+    func comboFallbackAfterRepeatedFailures() {
+        let m = makeComboManager()
+        #expect(m.usesComboPolling)
+        for _ in 0..<(MCUConstants.comboFailureLimit - 1) { m.parseCANResponse(firstFrameOnly) }
+        #expect(!m.multiFrameFallbackActive)
+        #expect(m.usesComboPolling)
+        m.parseCANResponse(firstFrameOnly)
+        #expect(m.multiFrameFallbackActive)
+        #expect(!m.usesComboPolling)
+    }
+
+    @Test("A complete DD90 reply resets the failure count")
+    func comboFailureCountResets() {
+        let m = makeComboManager()
+        for _ in 0..<(MCUConstants.comboFailureLimit - 1) { m.parseCANResponse(firstFrameOnly) }
+        m.parseCANResponse(completeReply)
+        for _ in 0..<(MCUConstants.comboFailureLimit - 1) { m.parseCANResponse(firstFrameOnly) }
+        #expect(!m.multiFrameFallbackActive)
+        #expect(m.usesComboPolling)
+    }
+
     // MARK: - Firmware gate for combo polling
 
     @Test("Combo polling is used only from the minimum firmware version")
