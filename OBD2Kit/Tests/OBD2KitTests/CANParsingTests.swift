@@ -320,6 +320,51 @@ struct CANParsingTests {
         #expect(m.rawPackVoltage == 0.0)
     }
 
+    // MARK: - Stray frames on the bus (replies captured from the bench, text exactly as logged)
+
+    @Test("DD90 reply with a duplicate trailing line is accepted and the extra line ignored")
+    func comboDuplicateTrailingLine() {
+        // Bus showed FF, FC, CF, FC, CF: the adapter prints the duplicate Consecutive Frame as a "2:" line.
+        let m = makeManager()
+        m.parseCANResponse("00D0:62DD90E1010A1:194968856800002:19496885680000")
+        #expect(m.comboPIDAvailable)
+        #expect(abs(m.rawPackVoltage - 48.1) < 0.001)
+        #expect(abs(m.rawPackCurrent - 641.0) < 0.001)   // 0x190A = 6410
+        #expect(abs(m.rawCellMin - 2.6697) < 0.00001)
+        #expect(abs(m.rawCellMax - 2.6757) < 0.00001)
+        #expect(m.lastComboStatus == 0)
+    }
+
+    @Test("Interleaved reply is ignored: no false alerts, values unchanged")
+    func comboInterleavedReplyIgnored() {
+        // Previously decoded as status 0x1D10 (false Thermistor Census / HVC / LVC / LoTemp alerts).
+        let m = makeManager()
+        m.parseCANResponse("00D0:62DD90E101DD00D1:62DD90E101DD2:18")
+        #expect(!m.comboPIDAvailable)
+        #expect(m.alertTCensus == 0 && m.alertHVC == 0 && m.alertLVC == 0 && m.alertLoTemp == 0)
+        #expect(!m.hasReceivedStatus)
+        #expect(m.rawPackVoltage == 0.0)
+    }
+
+    @Test("Second interleaved reply shape is also ignored")
+    func comboInterleavedReplyIgnored2() {
+        let m = makeManager()
+        m.parseCANResponse("00D0:62DD90E101FB00D1:62DD90E101FB2:183:184C6886680000")
+        #expect(!m.comboPIDAvailable)
+        #expect(!m.hasReceivedStatus)
+    }
+
+    @Test("Malformed replies do not count as an adapter that cannot do multi-frame")
+    func comboMalformedDoesNotTriggerFallback() {
+        let m = makeManager()
+        m.rawVersionData = (MCUConstants.minimumFirmwareMajor, MCUConstants.minimumFirmwareMinor, MCUConstants.minimumFirmwarePatch)
+        for _ in 0..<(MCUConstants.comboFailureLimit + 2) {
+            m.parseCANResponse("00D0:62DD90E101DD00D1:62DD90E101DD2:18")
+        }
+        #expect(!m.multiFrameFallbackActive)
+        #expect(m.usesComboPolling)
+    }
+
     // MARK: - Adapter fallback (First Frame with no Consecutive Frame)
 
     // A reply from an adapter that never sends Flow Control: byte count, line 0 only.

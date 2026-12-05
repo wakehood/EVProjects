@@ -1242,27 +1242,21 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
             if currentInitStep == 12 { advanceHandshake() }
         }
 
-        // DD 90 Combo PID — multi-frame, AT H0: "62DD90" + 10 LE bytes = 20 hex chars.
-        // With AT H0 the ELM327 prints a byte-count line ("00D") and numbered lines ("0: ...", "1: ...").
-        // After whitespace removal that is "00D0:62DD90xxxxxx1:xxxxxxxxxxxxxx", so strip each "n:" marker.
-        // With AT H1 the raw CAN headers break byte alignment instead — AT H0 is required.
-        let combo = clean.replacingOccurrences(of: "[0-9A-F]:", with: "", options: .regularExpression)
-        if let r = combo.range(of: mcuComboResp),
-           combo.distance(from: r.upperBound, to: combo.endIndex) < 20 {
-            // First Frame only: the Consecutive Frame never arrived (some adapters do not send the
-            // Flow Control frame). After several in a row, fall back to the individual PIDs.
-            comboFailureCount += 1
-            if comboFailureCount >= MCUConstants.comboFailureLimit && !multiFrameFallbackActive {
-                multiFrameFallbackActive = true
-                print("[combo] \(comboFailureCount) incomplete DD 90 replies in a row — adapter is not completing multi-frame replies; falling back to individual-PID polling")
-                logMessage("Adapter not completing multi-frame replies — using individual PIDs")
-            }
-        } else if let r = combo.range(of: mcuComboResp) {
-            let base = r.upperBound
+        // DD 90 Combo PID — multi-frame, AT H0. The ELM327 prints a byte count ("00D" = 13) and numbered
+        // lines. After whitespace removal a good reply is exactly:
+        //     00D0:62DD90<3 data bytes>1:<7 data bytes>
+        // and may be followed by extra "n:" lines (seen when a stray duplicate Consecutive Frame arrives).
+        // The structure is matched strictly: bench traces showed replies where stray frames interleaved a
+        // second "00D"/First Frame into the text, and a loose parse turned those bytes into false alerts
+        // and wrong values. Anything that does not match exactly is ignored.
+        let comboFrame = "00D0:62DD90[0-9A-F]{6}1:[0-9A-F]{14}(?=$|[0-9A-F]:)"
+        if let m = clean.range(of: comboFrame, options: .regularExpression) {
+            let frame = String(clean[m])                                  // 5 + 6 + 6 + 2 + 14 = 33 chars
+            let data = String(frame.dropFirst(11).prefix(6)) + String(frame.dropFirst(19).prefix(14))
             let hexAt = { (offset: Int) -> UInt8? in
-                let s = combo.index(base, offsetBy: offset)
-                let e = combo.index(base, offsetBy: offset + 2)
-                return UInt8(String(combo[s..<e]), radix: 16)
+                let s = data.index(data.startIndex, offsetBy: offset)
+                let e = data.index(s, offsetBy: 2)
+                return UInt8(String(data[s..<e]), radix: 16)
             }
             if let d0 = hexAt(0),  let d1 = hexAt(2),
                let d2 = hexAt(4),  let d3 = hexAt(6),
@@ -1288,6 +1282,21 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
                 self.cellMax    = String(format: "%.4f V", self.rawCellMax)
                 self.applyStatusWord(self.lastComboStatus)
             }
+        } else if clean.range(of: "00D0:62DD90[0-9A-F]{6}$", options: .regularExpression) != nil {
+            // First Frame only: the Consecutive Frame never arrived (some adapters do not send the
+            // Flow Control frame). After several in a row, fall back to the individual PIDs.
+            comboFailureCount += 1
+            if comboFailureCount >= MCUConstants.comboFailureLimit && !multiFrameFallbackActive {
+                multiFrameFallbackActive = true
+                print("[combo] \(comboFailureCount) incomplete DD 90 replies in a row — adapter is not completing multi-frame replies; falling back to individual-PID polling")
+                logMessage("Adapter not completing multi-frame replies — using individual PIDs")
+            }
+        } else if clean.contains(mcuComboResp) {
+            // A DD 90 reply that is neither complete nor a plain First Frame (stray or interleaved frames
+            // on the bus). Ignore it; it is not evidence of an adapter that cannot do multi-frame.
+            #if DEBUG
+            print("[combo] malformed reply ignored: \(clean)")
+            #endif
         }
     }
 }
