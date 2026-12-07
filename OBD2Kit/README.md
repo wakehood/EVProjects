@@ -79,6 +79,16 @@ Firmware below the minimum also triggers an "update recommended" warning in the 
 
 **Adapter fallback.** Some ELM327 adapters never send the ISO 15765-2 Flow Control frame, so a DD 90 reply arrives as a First Frame only and the pack and cell values never update. If the manager sees `MCUConstants.comboFailureLimit` (3) incomplete DD 90 replies in a row, it sets `multiFrameFallbackActive` and polls with the individual PIDs until the next connection. One complete reply resets the count. The apps show a one-time "Bluetooth Adapter Limitation" alert (EVDisplay) or an orange note in the Polling Mode card (Panlong). Unplugging and reconnecting the adapter, or using a different one, may restore combo polling.
 
+**Stray frames and adapter differences.** A DD 90 reply is accepted only if it has exactly the expected shape (`00D`, line `0:` with 3 data bytes, line `1:` with 7 data bytes); extra trailing lines are ignored, and anything else is discarded without changing any value or alert. Bench measurements with the same MCU and firmware:
+
+| | Panlong BL-B04 | ELM327 mini clone |
+|---|---|---|
+| Flow Control sent | `30 00 00`, 0.3 ms after the First Frame | `30 0F 02`, about 10 ms after the First Frame |
+| Request interval | about 90 ms (about 11 per second) | about 150 ms |
+| Exchanges with an extra Flow Control and duplicate Consecutive Frame | none in 1,238 | 4–6% (the MCU resends its Consecutive Frame; the adapter prints a garbled reply) |
+
+On the clone those exchanges are skipped, not misread, so about 4–6% of updates are lost. Pinning the clone's Flow Control to `30 00 00` (`AT FC SH 7E0`, `AT FC SD 30 00 00`, `AT FC SM 1`) took effect but did not remove the extra frames or speed it up, so it is not used.
+
 ---
 
 ## Supported PIDs

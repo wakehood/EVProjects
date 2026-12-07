@@ -98,6 +98,7 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
     /// back to the individual PIDs until the next connection.
     public var multiFrameFallbackActive: Bool = false
     private var comboFailureCount = 0
+    private var comboReplySeq = 0   // DD 90 replies seen since launch; lets a log line be matched to a bus capture
 
     /// True when polling uses DD 90: supported by the firmware, not overridden, and the adapter has
     /// not shown that it cannot complete multi-frame replies.
@@ -1249,6 +1250,7 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
         // The structure is matched strictly: bench traces showed replies where stray frames interleaved a
         // second "00D"/First Frame into the text, and a loose parse turned those bytes into false alerts
         // and wrong values. Anything that does not match exactly is ignored.
+        if clean.contains(mcuComboResp) { comboReplySeq += 1 }
         let comboFrame = "00D0:62DD90[0-9A-F]{6}1:[0-9A-F]{14}(?=$|[0-9A-F]:)"
         if let m = clean.range(of: comboFrame, options: .regularExpression) {
             let frame = String(clean[m])                                  // 5 + 6 + 6 + 2 + 14 = 33 chars
@@ -1295,7 +1297,7 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
             // A DD 90 reply that is neither complete nor a plain First Frame (stray or interleaved frames
             // on the bus). Ignore it; it is not evidence of an adapter that cannot do multi-frame.
             #if DEBUG
-            print("[combo] malformed reply ignored: \(clean)")
+            print("[combo] malformed reply ignored (DD 90 reply #\(comboReplySeq)): \(clean)")
             #endif
         }
     }

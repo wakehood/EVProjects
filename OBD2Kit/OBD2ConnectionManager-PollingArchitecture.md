@@ -156,10 +156,11 @@ Consecutive Frame (ISO 15765-2):
   >
   ```
 
-- After removing whitespace the parser strips each `n:` marker, finds `62DD90`, and reads the 10
-  data bytes as five little-endian 16-bit values.
-- A truncated reply (First Frame only, no `1:` line) is ignored by the parser. The gate still clears
-  and polling continues.
+- After removing whitespace a good reply is exactly `00D0:62DD90<3 data bytes>1:<7 data bytes>`, optionally
+  followed by extra `n:` lines. The parser matches that shape strictly and reads the 10 data bytes as five
+  little-endian 16-bit values. Anything else is ignored: no value or alert changes.
+- A truncated reply (First Frame only, no `1:` line) is the adapter-fallback case described below. The gate
+  still clears and polling continues.
 
 ### Adapter fallback
 
@@ -174,12 +175,36 @@ A complete reply resets the count. The flag clears on disconnect, so reconnectin
 unplugging the adapter) retries combo polling. The apps show a one-time alert (EVDisplay) or an orange note
 (Panlong).
 
-Only truncated replies count. Adapter errors such as `NO DATA` are not counted, and incomplete replies caused
+Only truncated replies count; malformed replies (below) do not. Adapter errors such as `NO DATA` are not counted, and incomplete replies caused
 by a real bus interruption can also trigger the fallback until the next connection.
 
 Byte layout, scaling and the full frame exchange are in `ComboPID-DD90-Specification.md`.
 
 ---
+
+## Stray Frames and Adapter Differences
+
+Bench captures (SavvyCAN, 500 kbit/s) of the same MCU and firmware with two adapters:
+
+| | Panlong BL-B04 | ELM327 mini clone |
+|---|---|---|
+| Flow Control | `30 00 00`, 0.3 ms after the First Frame | `30 0F 02`, about 10 ms after the First Frame |
+| Request interval | about 90 ms | about 150 ms |
+| Normal exchanges (`REQ, FF, FC, CF`) | 1,238 of 1,238 | about 94–96% |
+| `FF, FC, CF, FC, CF` or `FF, FC, FC, CF, CF` | none | about 4–6% |
+| `FF` with no Flow Control (reported as `NO DATA`) | none | about 0.2% |
+
+On the clone the adapter sometimes sends a second Flow Control, and the MCU answers it with an identical second
+Consecutive Frame (the MCU does not ignore a Flow Control when no transfer is in progress). The adapter then
+prints a garbled reply, for example `00D0:62DD90E101BD00D1:62DD90E101BD2:29`. An earlier, looser parse read such
+replies through the garbage and produced false alerts and wrong values (a status word of `0x1D10` showed
+Thermistor Census, HVC, LVC and Low Temperature alerts). The strict match above rejects them, so those exchanges
+are skipped instead; DEBUG builds print `[combo] malformed reply ignored (DD 90 reply #N): ...`, where `N`
+counts DD 90 replies since launch and matches the Nth DD 90 request in a bus capture.
+
+Pinning the Flow Control (`AT FC SH 7E0`, `AT FC SD 30 00 00`, `AT FC SM 1`) was tried on the clone: the pin took
+effect (every Flow Control became `30 00 00`) but the extra frames remained (3.7% against 5.8%, which may be run
+to run variation) and the timing did not change, so it is not part of the handshake.
 
 ## Developer Tools in the Manager
 
