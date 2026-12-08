@@ -5,15 +5,21 @@ struct ContentView: View {
     @State private var entitlements = EntitlementManager()
     @State private var showingUnlock = false
 
+    /// Days left while on the free trial; nil once purchased (hides the banner).
+    private var trialDaysLeft: Int? {
+        if case .trial(let daysLeft) = entitlements.status { return daysLeft }
+        return nil
+    }
+
     var body: some View {
         Group {
             switch entitlements.status {
             case .loading:
                 Color.clear
-            case .trial(let daysLeft):
-                ProportionalDashboardView(trialDaysLeft: daysLeft) { showingUnlock = true }
-            case .purchased:
-                ProportionalDashboardView()
+            case .trial, .purchased:
+                // One branch for both, so buying mid-trial keeps the dashboard (and its
+                // Bluetooth connection) alive instead of rebuilding it.
+                ProportionalDashboardView(trialDaysLeft: trialDaysLeft) { showingUnlock = true }
             case .expired:
                 PaywallView()
             }

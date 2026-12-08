@@ -29,6 +29,13 @@ enum TrialKeychain {
         return Date(timeIntervalSince1970: seconds)
     }
 
+    #if DEBUG
+    /// Test-only: clears the saved start date so the trial can be restarted.
+    static func deleteStartDate() {
+        SecItemDelete(baseQuery as CFDictionary)
+    }
+    #endif
+
     @discardableResult
     static func saveStartDate(_ date: Date) -> Bool {
         var attributes = baseQuery

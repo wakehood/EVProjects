@@ -39,6 +39,10 @@ final class EntitlementManager {
 
     /// Recomputes status from the StoreKit entitlement and the Keychain trial start date.
     func refresh() async {
+        #if DEBUG
+        applyDebugTrialOverrides()
+        #endif
+
         if await hasUnlockEntitlement() {
             status = .purchased
             return
@@ -78,7 +82,11 @@ final class EntitlementManager {
             case .success(let verification):
                 if case .verified(let transaction) = verification {
                     await transaction.finish()
-                    await refresh()
+                    // A verified purchase result is proof of payment. Trust it directly rather than
+                    // re-querying currentEntitlements, which can briefly lag behind the purchase.
+                    if transaction.productID == Self.unlockProductID, transaction.revocationDate == nil {
+                        status = .purchased
+                    }
                 } else {
                     errorMessage = "The purchase could not be verified."
                 }
@@ -104,6 +112,25 @@ final class EntitlementManager {
         }
     }
 
+    #if DEBUG
+    /// Test hooks, set as launch arguments in the Xcode scheme (Run, Arguments):
+    ///   -ResetTrial 1         deletes the saved start date so the trial starts fresh
+    ///   -TrialStartDaysAgo N  rewrites the start date to N days ago
+    /// Launch arguments are not saved, so removing the argument returns to normal behaviour.
+    private func applyDebugTrialOverrides() {
+        let defaults = UserDefaults.standard
+        if defaults.bool(forKey: "ResetTrial") {
+            TrialKeychain.deleteStartDate()
+        }
+        // Launch arguments arrive as strings, so read with integer(forKey:), which converts them.
+        if defaults.object(forKey: "TrialStartDaysAgo") != nil,
+           let start = Calendar.current.date(byAdding: .day, value: -defaults.integer(forKey: "TrialStartDaysAgo"), to: Date()) {
+            TrialKeychain.deleteStartDate()
+            TrialKeychain.saveStartDate(start)
+        }
+    }
+    #endif
+
     private func hasUnlockEntitlement() async -> Bool {
         for await result in Transaction.currentEntitlements {
             if case .verified(let transaction) = result,
@@ -111,6 +138,15 @@ final class EntitlementManager {
                transaction.revocationDate == nil {
                 return true
             }
+        }
+
+        // currentEntitlements can come back empty even when the purchase exists (seen on device in
+        // the Xcode test environment). For a one-time unlock, the latest transaction for the product,
+        // if it has not been revoked, also means the customer owns it.
+        if let latest = await Transaction.latest(for: Self.unlockProductID),
+           case .verified(let transaction) = latest,
+           transaction.revocationDate == nil {
+            return true
         }
         return false
     }

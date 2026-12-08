@@ -88,7 +88,7 @@ struct HealthDashboardCardView: View {
 
                     Spacer()
 
-                    Text("\(activeAlerts.count)/10")
+                    Text("\(activeAlerts.count)/\(alertItems.count)")
                         .font(.system(size: 13, weight: .bold, design: .monospaced))
                         .foregroundColor(.secondary)
                 }

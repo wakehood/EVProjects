@@ -31,3 +31,6 @@ TestResults/
 # Code coverage
 *.gcno
 *.gcda
+
+# Microsoft Office lock files (created while a document is open)
+~$*
