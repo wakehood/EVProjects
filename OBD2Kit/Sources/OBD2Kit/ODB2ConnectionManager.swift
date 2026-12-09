@@ -34,6 +34,14 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
     public var firmwareTooOld: Bool = false
     public var rawPackVoltage = 0.0
     public var rawPackCurrent = 0.0
+    /// Pack power in kW (positive = charging) averaged over the last `powerSmoothingWindow` samples.
+    /// Use this for display; the instantaneous value flickers too much to read.
+    public private(set) var smoothedPowerKW = 0.0
+    /// Pack current in amps (negative = discharge) averaged over the same window, for display.
+    public private(set) var smoothedPackCurrent = 0.0
+    public static let powerSmoothingWindow = 10
+    private var powerSamples: [Double] = []
+    private var currentSamples: [Double] = []
     public var rawSOCPercentage = 0
     public var rawCellMin = 0.0
     public var rawCellMax = 0.0
@@ -308,6 +316,19 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
         }
     }
 
+    /// Adds the current instantaneous power and pack current to their moving-average windows.
+    /// Called once per received reply (not per render) so the averages keep advancing when values are steady.
+    private func recordPowerSample() {
+        powerSamples.append(rawPackVoltage * rawPackCurrent / 1000.0)
+        currentSamples.append(rawPackCurrent)
+        if powerSamples.count > Self.powerSmoothingWindow {
+            powerSamples.removeFirst(powerSamples.count - Self.powerSmoothingWindow)
+            currentSamples.removeFirst(currentSamples.count - Self.powerSmoothingWindow)
+        }
+        smoothedPowerKW = powerSamples.reduce(0, +) / Double(powerSamples.count)
+        smoothedPackCurrent = currentSamples.reduce(0, +) / Double(currentSamples.count)
+    }
+
     public func startMockDataStream() {
         self.rawSOCPercentage = 78
         self.isConnected = true
@@ -350,6 +371,7 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
             Task { @MainActor in
                 self.rawPackVoltage = max(100.0, min(160.0, self.rawPackVoltage + Double.random(in: -0.5...0.5)))
                 self.rawPackCurrent = max(-100.0, min(150.0, self.rawPackCurrent + Double.random(in: -1.5...1.5)))
+                self.recordPowerSample()
 
                 let variance = Double.random(in: -0.01...0.01)
                 self.rawCellMean = max(3.2, min(4.2, self.rawCellMean + variance))
@@ -822,6 +844,10 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
         firmwareTooOld = false
         rawPackVoltage = 0.0
         rawPackCurrent = 0.0
+        powerSamples.removeAll()
+        currentSamples.removeAll()
+        smoothedPowerKW = 0.0
+        smoothedPackCurrent = 0.0
         rawSOCPercentage = 0
         rawCellMin = 0.0
         rawCellMax = 0.0
@@ -1180,6 +1206,7 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
         if let v = getVal(mcPackCurResp) {
             self.rawPackCurrent = Double(Int(Int16(bitPattern: UInt16(v)))) * 0.1
             self.mcuPackCurrent = String(format: "%.1f A", self.rawPackCurrent)
+            recordPowerSample()
             if isBurstTesting {
                 burstReplyCount += 1
                 if burstReplyCount % 100 == 0 { printBurstProgress() }
@@ -1278,6 +1305,7 @@ open class OBD2ConnectionManager: NSObject, CBCentralManagerDelegate, CBPeripher
                 self.mcuPackVoltage = String(format: "%.1f V", self.rawPackVoltage)
                 self.rawPackCurrent = self.lastComboCurrent
                 self.mcuPackCurrent = String(format: "%.1f A", self.rawPackCurrent)
+                self.recordPowerSample()
                 self.rawCellMin = self.lastComboCellMin
                 self.cellMin    = String(format: "%.4f V", self.rawCellMin)
                 self.rawCellMax = self.lastComboCellMax

@@ -79,35 +79,40 @@ struct HealthDashboardCardView: View {
     
     var body: some View {
         BaseDashboardCard(title: "Health", themeColor: healthColor) {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(activeAlerts.isEmpty ? "No Active Alerts" : "Active Alerts")
-                        .font(.system(.title3, design: .rounded))
-                        .fontWeight(.bold)
-                        .foregroundColor(healthColor)
+            // Scrolls so the larger text never clips in the medium sheet detent.
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(activeAlerts.isEmpty ? "No Active Alerts" : "Active Alerts")
+                            .font(.system(size: 28, weight: .bold, design: .rounded))
+                            .foregroundColor(healthColor)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
 
-                    Spacer()
+                        Spacer()
 
-                    Text("\(activeAlerts.count)/\(alertItems.count)")
-                        .font(.system(size: 13, weight: .bold, design: .monospaced))
-                        .foregroundColor(.secondary)
-                }
+                        Text("\(activeAlerts.count)/\(alertItems.count)")
+                            .font(.system(size: 20, weight: .bold, design: .monospaced))
+                            .foregroundColor(.primary)
+                    }
 
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 2), spacing: 8) {
-                    ForEach(alertItems, id: \.label) { item in
-                        HealthAlertFlagView(label: item.label, isActive: item.isActive,
-                                            setMessage: item.setMessage, clearMessage: item.clearMessage)
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 2), spacing: 8) {
+                        ForEach(alertItems, id: \.label) { item in
+                            HealthAlertFlagView(label: item.label, isActive: item.isActive,
+                                                setMessage: item.setMessage, clearMessage: item.clearMessage)
+                        }
                     }
                 }
+                .padding(.horizontal)
+                .padding(.bottom, 12)
             }
-            .padding(.horizontal)
         }
         .overlay(alignment: .topTrailing) {
             Button(action: { dismiss()}) {
                 Image(systemName: "xmark")
-                    .font(.system(size: 12, weight: .bold))
+                    .font(.system(size: 18, weight: .bold))
                     .foregroundColor(.secondary)
-                    .padding(10)
+                    .padding(12)
             }
         }
     }
@@ -133,19 +138,20 @@ private struct HealthAlertFlagView: View {
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: isActive ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                    .font(.system(size: 12, weight: .bold))
+                    .font(.system(size: 18, weight: .bold))
                     .foregroundColor(color)
 
                 Text(label)
-                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .font(.system(size: 16, weight: .semibold, design: .rounded))
                     .foregroundColor(.primary)
                     .lineLimit(2)
-                    .minimumScaleFactor(0.8)
+                    .minimumScaleFactor(0.75)
+                    .multilineTextAlignment(.leading)
 
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 8)
-            .padding(.vertical, 7)
+            .padding(.vertical, 10)
             .background(color.opacity(0.08))
             .overlay(
                 RoundedRectangle(cornerRadius: 8)
@@ -165,6 +171,6 @@ private struct HealthAlertFlagView: View {
 #Preview() {
     HealthDashboardCardView()
         .environment(OBD2ConnectionManager(isPreviewMock: true))
-        .frame(width: 400, height: 180)
+        .frame(width: 400, height: 420)
         .padding()
 }

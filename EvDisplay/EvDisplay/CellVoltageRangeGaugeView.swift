@@ -21,6 +21,15 @@ struct CellVoltageRangeGaugeView: View {
     @Environment(\.verticalSizeClass) private var vSizeClass
     private var isIPad: Bool { hSizeClass == .regular && vSizeClass == .regular }
 
+    private var minMaxSize: CGFloat { isIPad ? 18 : 13 }
+    private var cutoffSize: CGFloat { isIPad ? 16 : 12 }
+    private var minMaxUnitFont: Font {
+        .system(size: minMaxSize * GaugeMetrics.unitScale, weight: .bold, design: .monospaced)
+    }
+    private var cutoffUnitFont: Font {
+        .system(size: cutoffSize * GaugeMetrics.unitScale, design: .monospaced)
+    }
+
     private func xFraction(_ voltage: Double) -> CGFloat {
         guard highCutoff > lowCutoff else { return 0 }
         let clamped = min(max(voltage, lowCutoff), highCutoff)
@@ -31,9 +40,9 @@ struct CellVoltageRangeGaugeView: View {
         GeometryReader { geo in
             let w = geo.size.width
 
-            let labelH: CGFloat  = isIPad ? 16 : 12
+            let labelH: CGFloat  = isIPad ? 22 : 16
             let spacer: CGFloat  = isIPad ? 6 : 4
-            let cutoffH: CGFloat = isIPad ? 14 : 11
+            let cutoffH: CGFloat = isIPad ? 20 : 15
             let barH: CGFloat    = GaugeMetrics.gaugeStrokeWidth
             let barTop = labelH + spacer
             let needleInset: CGFloat = 3
@@ -43,8 +52,8 @@ struct CellVoltageRangeGaugeView: View {
 
                 // ── Min/max voltage label positions (collision-aware) ──
                 // Computed before the ZStack to avoid mutations inside a @ViewBuilder closure.
-                let edgeGuard: CGFloat = isIPad ? 28 : 18
-                let labelSepX: CGFloat = isIPad ? 56 : 38
+                let edgeGuard: CGFloat = isIPad ? 36 : 22
+                let labelSepX: CGFloat = isIPad ? 84 : 58
                 let (adjMinLX, adjMaxLX): (CGFloat, CGFloat) = {
                     var aMin = min(max(minX, edgeGuard), w - edgeGuard)
                     var aMax = min(max(maxX, edgeGuard), w - edgeGuard)
@@ -85,25 +94,25 @@ struct CellVoltageRangeGaugeView: View {
                     .frame(width: max(maxX - minX, 4), height: barH + needleInset * 2)
                     .position(x: (minX + maxX) / 2, y: barTop + barH / 2)
 
-                Text(String(format: "%.2fV", cellMin))
-                    .font(.system(size: isIPad ? 12 : 9, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.white)
+                Text.valueUnit(String(format: "%.2f", cellMin), "V", valueColor: .white,
+                               thinSpace: true, unitFont: minMaxUnitFont)
+                    .font(.system(size: minMaxSize, weight: .bold, design: .monospaced))
                     .position(x: adjMinLX, y: labelH / 2)
 
-                Text(String(format: "%.2fV", cellMax))
-                    .font(.system(size: isIPad ? 12 : 9, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.white)
+                Text.valueUnit(String(format: "%.2f", cellMax), "V", valueColor: .white,
+                               thinSpace: true, unitFont: minMaxUnitFont)
+                    .font(.system(size: minMaxSize, weight: .bold, design: .monospaced))
                     .position(x: adjMaxLX, y: labelH / 2)
 
-                // ── Cutoff labels below bar ──
-                Text(String(format: "%.2fV", lowCutoff))
-                    .font(.system(size: isIPad ? 10 : 8, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.90))
+                // ── Cutoff labels below bar (all gray) ──
+                Text.valueUnit(String(format: "%.2f", lowCutoff), "V", valueColor: .secondary,
+                               thinSpace: true, unitFont: cutoffUnitFont)
+                    .font(.system(size: cutoffSize, design: .monospaced))
                     .position(x: edgeGuard, y: barTop + barH + spacer + cutoffH / 2)
 
-                Text(String(format: "%.2fV", highCutoff))
-                    .font(.system(size: isIPad ? 10 : 8, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.75))
+                Text.valueUnit(String(format: "%.2f", highCutoff), "V", valueColor: .secondary,
+                               thinSpace: true, unitFont: cutoffUnitFont)
+                    .font(.system(size: cutoffSize, design: .monospaced))
                     .position(x: w - edgeGuard, y: barTop + barH + spacer + cutoffH / 2)
             }
             .animation(.easeInOut(duration: 0.5), value: cellMin)

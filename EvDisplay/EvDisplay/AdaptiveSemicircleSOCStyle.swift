@@ -9,6 +9,7 @@ import SwiftUI
 
 struct AdaptiveSemicircleSoCStyle: GaugeStyle {
     var valueFontSize: CGFloat = 44
+    var limitFontSize: CGFloat = 12
 
     private let startAngle = Angle(degrees: 180)
     private let endAngle = Angle(degrees: 360)
@@ -47,6 +48,8 @@ struct AdaptiveSemicircleSoCStyle: GaugeStyle {
                 configuration.currentValueLabel
                     .font(.system(size: valueFontSize, weight: .black, design: .monospaced))
                     .foregroundColor(.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
 
                 configuration.label
                     .font(.system(.caption2, design: .rounded))
@@ -69,15 +72,20 @@ struct AdaptiveSemicircleSoCStyle: GaugeStyle {
             }
             .offset(y: 11)
 
-            // 5. Boundary Numbers – positioned below the arc endpoints
+            // 5. Boundary Numbers – each centred under its tick (zero-width frames anchor the label's
+            //    centre to the tick), so "100%" stays clear of the value text and isn't clipped at the edge.
             HStack {
                 Text("0%")
-                    .offset(x: -8)
+                    .fixedSize()
+                    .frame(width: 0)
+                    .offset(x: 1)
                 Spacer()
                 Text("100%")
-                    .offset(x: 8)
+                    .fixedSize()
+                    .frame(width: 0)
+                    .offset(x: -1)
             }
-            .font(.system(.caption2, design: .monospaced))
+            .font(.system(size: limitFontSize, design: .monospaced))
             .foregroundColor(.secondary)
             .offset(y: 26)
         }
