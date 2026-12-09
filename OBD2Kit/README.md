@@ -142,6 +142,14 @@ All properties are `@Observable` and update on the main actor.
 | `rawCurrentKwh` | `Double` | Present energy |
 | `rawAvailableEnergyKwh` | `Double` | Computed: SOC × capacity |
 
+### MCU Telemetry (Smoothed, for display)
+Moving averages over the last `powerSmoothingWindow` (10) samples. A sample is recorded once per received reply — a DD 90 combo reply, a DD 84 current reply, or a demo-mode tick — not once per render, so the average keeps advancing when a value holds steady. They reset with the rest of the telemetry. The `raw…` values above are never smoothed.
+
+| Property | Type | Description |
+|----------|------|-------------|
+| `smoothedPowerKW` | `Double` | Pack power in kW (positive = charging), the average of voltage × current per sample |
+| `smoothedPackCurrent` | `Double` | Amps (negative = discharge) |
+
 ### Polling Mode
 | Property | Type | Description |
 |----------|------|-------------|
