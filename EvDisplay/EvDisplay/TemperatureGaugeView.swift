@@ -57,6 +57,12 @@ struct TemperatureGaugeView: View {
     var temp1: Double
     var temp2: Double
 
+    @Environment(\.horizontalSizeClass) private var hSizeClass
+    @Environment(\.verticalSizeClass) private var vSizeClass
+    private var isIPad: Bool { hSizeClass == .regular && vSizeClass == .regular }
+    private var valueFontSize: CGFloat { isIPad ? 16 : 12 }
+    private var scaleFontSize: CGFloat { isIPad ? 14 : 11 }
+
     private let minTemp: Double = -25
     private let maxTemp: Double = 100
 
@@ -118,24 +124,40 @@ struct TemperatureGaugeView: View {
                 // Temperature labels (collision-aware)
                 let rawY1:     CGFloat = yFor(temp1)
                 let rawY2:     CGFloat = yFor(temp2)
-                let labelSepY: CGFloat = 14   // min center-to-center distance (≈ label height)
+                let labelSepY: CGFloat = 16   // min center-to-center distance (≈ label height)
                 let labelMidY  = (rawY1 + rawY2) / 2
                 let halfSepY   = max(abs(rawY1 - rawY2) / 2, labelSepY / 2)
                 let adjY1 = rawY1 <= rawY2 ? labelMidY - halfSepY : labelMidY + halfSepY
                 let adjY2 = rawY1 <= rawY2 ? labelMidY + halfSepY : labelMidY - halfSepY
-                let labelX = cx + stemW / 2 + 22
+                // Anchor each label's leading edge just past the white cursor (stemW + 10 wide), so a wider
+                // reading (two digits, larger iPad font) grows away from the thermometer instead of into it.
+                let labelX = cx + stemW / 2 + 5 + (isIPad ? 10 : 6)
 
-                Text(String(format: "%.0f°C", temp1))
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.white)
+                Text.valueUnit(String(format: "%.0f", temp1), "°C", valueColor: .white)
+                    .font(.system(size: valueFontSize, weight: .semibold))
                     .fixedSize()
+                    .frame(width: 0, alignment: .leading)
                     .position(x: labelX, y: adjY1)
 
-                Text(String(format: "%.0f°C", temp2))
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.white)
+                Text.valueUnit(String(format: "%.0f", temp2), "°C", valueColor: .white)
+                    .font(.system(size: valueFontSize, weight: .semibold))
                     .fixedSize()
+                    .frame(width: 0, alignment: .leading)
                     .position(x: labelX, y: adjY2)
+
+                // ── Scale labels (left of the stem) at the colour-zone boundaries and the top ──
+                ForEach([100.0, 50.0, 0.0], id: \.self) { t in
+                    Text("\(Int(t))")
+                        .font(.system(size: scaleFontSize, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                        .frame(width: scaleFontSize * 3, alignment: .trailing)
+                        .position(x: cx - stemW / 2 - 7 - scaleFontSize * 1.5, y: yFor(t))
+                    Rectangle()
+                        .fill(Color.secondary)
+                        .frame(width: 5, height: 1.5)
+                        .position(x: cx - stemW / 2 - 3.5, y: yFor(t))
+                }
             }
         }
     }

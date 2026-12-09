@@ -41,6 +41,46 @@ struct MCUDashboardCardView: View {
 
     private let scaleThresholds: [Double] = [0, 2, 5, 10, 20, 50, 100, 200, 500]
 
+    // Height needed below the semicircle's centre line for the SOC value text.
+    private var socGaugeExtra: CGFloat { isIPad ? 84 : 62 }
+
+    /// The SOC arc only draws in the top half of its square frame, so the frame is trimmed to the
+    /// visible part (arc + value text) instead of reserving empty space below it.
+    private func socGauge(size: CGFloat) -> some View {
+        Gauge(value: Double(manager.rawSOCPercentage), in: 0...100) {
+            Text("Charge")
+        } currentValueLabel: {
+            Text.valueUnit("\(manager.rawSOCPercentage)", "%")
+        }
+        // Value text scales down with small gauges so "100%" never truncates or touches the limit labels.
+        .gaugeStyle(AdaptiveSemicircleSoCStyle(valueFontSize: min(isIPad ? 64 : 44, size * 0.26),
+                                               limitFontSize: isIPad ? 18 : 13))
+        .animation(.spring(response: 0.4, dampingFraction: 0.75), value: manager.rawSOCPercentage)
+        .frame(width: size, height: size)
+        .frame(width: size, height: min(size, size / 2 + socGaugeExtra), alignment: .top)
+    }
+
+    private var packValueSize: CGFloat { isIPad ? 28 : 32 }
+    private var packUnitFont: Font {
+        .system(size: packValueSize * GaugeMetrics.unitScale, weight: .bold, design: .monospaced)
+    }
+
+    private var packReadout: some View {
+        HStack(spacing: isIPad ? 40 : 28) {
+            Text.valueUnit(String(format: "%.1f", manager.rawPackVoltage), "V", thinSpace: true, unitFont: packUnitFont)
+            Text.valueUnit(String(format: "%.1f", manager.smoothedPackCurrent), "A", thinSpace: true, unitFont: packUnitFont)
+        }
+        .font(.system(size: packValueSize, weight: .bold, design: .monospaced))
+        .lineLimit(1)
+        .minimumScaleFactor(0.6)
+    }
+
+    /// iPad stacks the "Pack" header over the readout; iPhone puts them on one line to save height.
+    private var packLayout: AnyLayout {
+        isIPad ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+               : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+    }
+
     private var anyAlert: Bool {
         manager.alertGroundFault == 1 || manager.alertHardware == 1 ||
         manager.alertCCensus == 1    || manager.alertTCensus == 1   ||
@@ -50,7 +90,7 @@ struct MCUDashboardCardView: View {
     }
 
     var body: some View {
-        let powerKW = (manager.rawPackVoltage * manager.rawPackCurrent) / 1000.0
+        let powerKW = manager.smoothedPowerKW
         let isCharging = powerKW >= 0
         let powerColor: Color = isCharging ? Color("Primary Green") : .red
         let normalizedPower = calculateLogProgress(for: abs(powerKW))
@@ -111,11 +151,15 @@ struct MCUDashboardCardView: View {
         powerColor: Color,
         normalizedPower: Double
     ) -> some View {
-        let bottomH:  CGFloat = isIPad ? 130 : 80
+        let bottomH:  CGFloat = isIPad ? 130 : 100
         let topH      = geo.size.height - bottomH
-        let gaugeSize = min(geo.size.width * 0.42, topH * 0.80,
-                            isIPad ? GaugeMetrics.socGaugeMaxIPad : GaugeMetrics.socGaugeMaxPhone)
-        let barHeight = min(topH * 0.78, isIPad ? 460.0 : 120.0)
+        // Left column: 24 padding + ~64 for the Energy header and kWh; the gauge gets the rest.
+        let gaugeSize = max(60, min(geo.size.width * 0.42,
+                                    isIPad ? GaugeMetrics.socGaugeMaxIPad : GaugeMetrics.socGaugeMaxPhone,
+                                    (topH - 88 - socGaugeExtra) * 2))
+        // Right column: the Pack row plus Power header/padding come first; the bar gets what remains.
+        let packBlockH: CGFloat = isIPad ? 110 : 75
+        let barHeight = max(40, min(topH - packBlockH - 57, isIPad ? 460.0 : 120.0))
         let tempH     = min(topH * 0.82, isIPad ? 340.0 : 90.0)
         let tempW: CGFloat = isIPad ? 72.0 : 40.0
 
@@ -127,25 +171,18 @@ struct MCUDashboardCardView: View {
                 // Left half: SOC gauge + available energy
                 VStack(spacing: 0) {
                     Text("Energy")
-                        .font(.system(size: isIPad ? 16 : 12, weight: .bold, design: .rounded))
+                        .font(.system(size: 16, weight: .bold, design: .rounded))
                         .foregroundColor(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.bottom, 4)
-                    Text(String(format: "%.1f kWh", manager.rawAvailableEnergyKwh))
-                        .font(.system(size: isIPad ? 26 : 18, weight: .bold, design: .monospaced))
+                    Text.valueUnit(String(format: "%.1f", manager.rawAvailableEnergyKwh), " kWh")
+                        .font(.system(size: isIPad ? 26 : 24, weight: .bold, design: .monospaced))
                         .foregroundColor(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.leading, 20)
                         .padding(.bottom, 8)
                     Spacer(minLength: 0)
-                    Gauge(value: Double(manager.rawSOCPercentage), in: 0...100) {
-                        Text("Charge")
-                    } currentValueLabel: {
-                        Text("\(manager.rawSOCPercentage)%")
-                    }
-                    .gaugeStyle(AdaptiveSemicircleSoCStyle(valueFontSize: isIPad ? 64 : 44))
-                    .animation(.spring(response: 0.4, dampingFraction: 0.75), value: manager.rawSOCPercentage)
-                    .frame(width: gaugeSize, height: gaugeSize)
+                    socGauge(size: gaugeSize)
                     Spacer(minLength: 0)
                 }
                 .padding(12)
@@ -160,7 +197,7 @@ struct MCUDashboardCardView: View {
                         // Power sub-section: bar + kW (top), Pack V / Current (bottom)
                         VStack(alignment: .leading, spacing: 0) {
                             Text("Power")
-                                .font(.system(size: isIPad ? 16 : 12, weight: .bold, design: .rounded))
+                                .font(.system(size: 16, weight: .bold, design: .rounded))
                                 .foregroundColor(.secondary)
                                 .padding(.bottom, 8)
                             Spacer(minLength: 0)
@@ -170,14 +207,15 @@ struct MCUDashboardCardView: View {
                                     powerColor: powerColor,
                                     thresholds: scaleThresholds,
                                     barHeight: barHeight,
-                                    barWidth: isIPad ? 22 : 16
+                                    barWidth: isIPad ? 22 : 16,
+                                    labelFontSize: isIPad ? 16 : 12
                                 )
-                                Text(String(format: "%5.1f kW", abs(powerKW)))
-                                    .font(.system(size: isIPad ? 28 : 20, design: .monospaced))
+                                Text.valueUnit(String(format: "%5.1f", abs(powerKW)), " kW", valueColor: powerColor)
+                                    .font(.system(size: isIPad ? 28 : 32, design: .monospaced))
                                     .fontWeight(.black)
                                     .foregroundColor(powerColor)
                                     .lineLimit(1)
-                                    .minimumScaleFactor(0.75)
+                                    .minimumScaleFactor(0.6)
                                     .contentTransition(.numericText())
                                     .animation(.easeInOut(duration: 0.3), value: powerKW)
                             }
@@ -191,7 +229,7 @@ struct MCUDashboardCardView: View {
                         // Temperature sub-section
                         VStack(alignment: .leading, spacing: 0) {
                             Text("Temp")
-                                .font(.system(size: isIPad ? 16 : 12, weight: .bold, design: .rounded))
+                                .font(.system(size: 16, weight: .bold, design: .rounded))
                                 .foregroundColor(.secondary)
                                 .frame(maxWidth: .infinity, alignment: .center)
                             Spacer(minLength: 0)
@@ -208,20 +246,15 @@ struct MCUDashboardCardView: View {
                     Divider()
                         .padding(.vertical, 6)
                     
-                    VStack(alignment: .leading, spacing: 4) {
+                    packLayout {
                         Text("Pack")
-                            .font(.system(size: isIPad ? 16 : 12, weight: .bold, design: .rounded))
+                            .font(.system(size: 16, weight: .bold, design: .rounded))
                             .foregroundColor(.secondary)
-                      
-                        HStack(spacing: 12) {
-                            Text(String(format: "%.1fV", manager.rawPackVoltage))
-                            Text(String(format: "%.1fA", manager.rawPackCurrent))
-                        }
-                        .font(.system(size: isIPad ? 28 : 14, weight: .bold, design: .monospaced))
-                        .foregroundColor(.secondary)
-                        .padding(.leading, 20)
-                        .padding(.top, 4)
-                        .padding(.bottom, isIPad ? 20 : 10)
+
+                        packReadout
+                            .padding(.leading, isIPad ? 20 : 0)
+                            .padding(.top, isIPad ? 4 : 0)
+                            .padding(.bottom, isIPad ? 20 : 4)
                      
                         
                     }
@@ -239,13 +272,13 @@ struct MCUDashboardCardView: View {
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Status")
-                        .font(.system(size: isIPad ? 16 : 12, weight: .bold, design: .rounded))
+                        .font(.system(size: 16, weight: .bold, design: .rounded))
                         .foregroundColor(.secondary)
                     Spacer(minLength: 0)
                 // Left half: connection status + alert button
                     HStack(alignment: .center, spacing: 16) {
                         Text(manager.connectionStatus)
-                            .font(.system(size: isIPad ? 16 : 12, weight: .semibold, design: .rounded))
+                            .font(.system(size: isIPad ? 28 : 24, weight: .semibold, design: .rounded))
                             .foregroundColor(
                                 manager.isConnected ? Color("Primary Green") :
                                     manager.connectionStatus == String(localized: "Bluetooth Off") ? .red : .orange
@@ -271,7 +304,7 @@ struct MCUDashboardCardView: View {
                                 manager.retryScanning()
                             } label: {
                                 Text("Retry")
-                                    .font(.system(size: isIPad ? 16 : 12, weight: .semibold, design: .rounded))
+                                    .font(.system(size: 16, weight: .semibold, design: .rounded))
                                     .foregroundColor(.orange)
                             }
                             .buttonStyle(.plain)
@@ -288,7 +321,7 @@ struct MCUDashboardCardView: View {
                 // Right half: cell voltage range
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Cells")
-                        .font(.system(size: isIPad ? 16 : 12, weight: .bold, design: .rounded))
+                        .font(.system(size: 16, weight: .bold, design: .rounded))
                         .foregroundColor(.secondary)
                     Spacer(minLength: 0)
                     CellVoltageRangeGaugeView(
@@ -305,7 +338,7 @@ struct MCUDashboardCardView: View {
                 .padding(.top, 8)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
-            .padding(.bottom, 20)
+            .padding(.bottom, isIPad ? 20 : 10)
             .frame(height: bottomH)
         }
     }
@@ -324,35 +357,54 @@ struct MCUDashboardCardView: View {
         let tempW: CGFloat = isIPad ? 72.0 : 46.0
         let maxGauge: CGFloat = isIPad ? GaugeMetrics.socGaugeMaxIPad : GaugeMetrics.socGaugeMaxPhone
         // Cap by available height so fixed sections (Power, Cells, Status) stay visible on small screens.
-        let gaugeSize = max(60, min(geo.size.width * 0.80, maxGauge, geo.size.height - 390))
+        // ~440 (iPad ~635) is the estimated height of everything except the gauge arc and value text.
+        let stackedGaugeSize = (geo.size.height - (isIPad ? 635 : 440) - socGaugeExtra) * 2
+        // Short phones (iPhone SE) can't fit the gauge under the Energy text, so put them side by side;
+        // that frees the ~60 pt the Energy header and kWh row would otherwise take.
+        let sideBySide = !isIPad && stackedGaugeSize < 150
+        let gaugeSize = sideBySide
+            ? max(60, min(geo.size.width * 0.5, maxGauge, (geo.size.height - 380 - socGaugeExtra) * 2))
+            : max(60, min(geo.size.width * 0.80, maxGauge, stackedGaugeSize))
 
-        VStack(spacing: 10) {
+        VStack(spacing: isIPad ? 10 : 6) {
 
             // ── SOC gauge (prominent, centered) ──
-            VStack(spacing: 6) {
-                Text("Energy")
-                    .font(.system(size: isIPad ? 16 : 12, weight: .bold, design: .rounded))
-                    .foregroundColor(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Text(String(format: "%.1f kWh", manager.rawAvailableEnergyKwh))
-                    .font(.system(size: isIPad ? 26 : 20, weight: .bold, design: .monospaced))
-                    .foregroundColor(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.leading, 10)
-                if isIPad { Spacer(minLength: 0) }
-                Gauge(value: Double(manager.rawSOCPercentage), in: 0...100) {
-                    Text("Charge")
-                } currentValueLabel: {
-                    Text("\(manager.rawSOCPercentage)%")
+            if sideBySide {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Energy")
+                            .font(.system(size: 16, weight: .bold, design: .rounded))
+                            .foregroundColor(.secondary)
+                        Text.valueUnit(String(format: "%.1f", manager.rawAvailableEnergyKwh), " kWh")
+                            .font(.system(size: 24, weight: .bold, design: .monospaced))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    socGauge(size: gaugeSize)
+                        .padding(.trailing, 8)   // room for the "100%" limit label that overhangs the arc end
                 }
-                .gaugeStyle(AdaptiveSemicircleSoCStyle(valueFontSize: isIPad ? 64 : 44))
-                .animation(.spring(response: 0.4, dampingFraction: 0.75), value: manager.rawSOCPercentage)
-                .frame(width: gaugeSize, height: gaugeSize)
-                if isIPad { Spacer(minLength: 0) }
+                .frame(maxWidth: .infinity)
+                .frame(maxHeight: .infinity)
+                .padding(.horizontal, 12)
+            } else {
+                VStack(spacing: 6) {
+                    Text("Energy")
+                        .font(.system(size: 16, weight: .bold, design: .rounded))
+                        .foregroundColor(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Text.valueUnit(String(format: "%.1f", manager.rawAvailableEnergyKwh), " kWh")
+                        .font(.system(size: isIPad ? 26 : 24, weight: .bold, design: .monospaced))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.leading, 10)
+                    if isIPad { Spacer(minLength: 0) }
+                    socGauge(size: gaugeSize)
+                    if isIPad { Spacer(minLength: 0) }
+                }
+                .frame(maxWidth: .infinity)
+                .frame(maxHeight: .infinity)
+                .padding(.horizontal, 12)
             }
-            .frame(maxWidth: .infinity)
-            .frame(maxHeight: .infinity)
-            .padding(.horizontal, 12)
 
             Divider()
 
@@ -363,7 +415,7 @@ struct MCUDashboardCardView: View {
                     // Power column
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Power")
-                            .font(.system(size: isIPad ? 16 : 12, weight: .bold, design: .rounded))
+                            .font(.system(size: 16, weight: .bold, design: .rounded))
                             .foregroundColor(.secondary)
                         Spacer(minLength: 0)
                         HStack(alignment: .center, spacing: 8) {
@@ -372,14 +424,15 @@ struct MCUDashboardCardView: View {
                                 powerColor: powerColor,
                                 thresholds: [0, 10, 100, 500],
                                 barHeight: barHeight,
-                                barWidth: isIPad ? 20 : 14
+                                barWidth: isIPad ? 20 : 14,
+                                labelFontSize: isIPad ? 16 : 12
                             )
-                            Text(String(format: "%5.1f kW", abs(powerKW)))
-                                .font(.system(.subheadline, design: .monospaced))
+                            Text.valueUnit(String(format: "%5.1f", abs(powerKW)), " kW", valueColor: powerColor)
+                                .font(.system(size: isIPad ? 28 : 32, design: .monospaced))
                                 .fontWeight(.black)
                                 .foregroundColor(powerColor)
                                 .lineLimit(1)
-                                .minimumScaleFactor(0.75)
+                                .minimumScaleFactor(0.5)
                                 .contentTransition(.numericText())
                                 .animation(.easeInOut(duration: 0.3), value: powerKW)
                         }
@@ -394,7 +447,7 @@ struct MCUDashboardCardView: View {
                     // Temp column
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Temp")
-                            .font(.system(size: isIPad ? 16 : 12, weight: .bold, design: .rounded))
+                            .font(.system(size: 16, weight: .bold, design: .rounded))
                             .foregroundColor(.secondary)
                         Spacer(minLength: 0)
                         TemperatureGaugeView(temp1: manager.rawMcuLowTemp, temp2: manager.rawMcuHighTemp)
@@ -411,17 +464,12 @@ struct MCUDashboardCardView: View {
                     .padding(.vertical, 6)
 
                 // Pack row
-                VStack(alignment: .leading, spacing: 4) {
+                packLayout {
                     Text("Pack")
-                        .font(.system(size: isIPad ? 16 : 12, weight: .bold, design: .rounded))
+                        .font(.system(size: 16, weight: .bold, design: .rounded))
                         .foregroundColor(.secondary)
-                    HStack(spacing: 12) {
-                        Text(String(format: "%.1fV", manager.rawPackVoltage))
-                        Text(String(format: "%.1fA", manager.rawPackCurrent))
-                    }
-                    .font(.system(size: 14, weight: .bold, design: .monospaced))
-                    .foregroundColor(.secondary)
-                    .padding(.leading, 8)
+                    packReadout
+                        .padding(.leading, isIPad ? 8 : 0)
                 }
                 .padding(.bottom, 8)
             }
@@ -432,7 +480,7 @@ struct MCUDashboardCardView: View {
             // ── Cell voltage range ──
             VStack(alignment: .leading, spacing: 6) {
                 Text("Cells")
-                    .font(.system(size: isIPad ? 16 : 12, weight: .bold, design: .rounded))
+                    .font(.system(size: 16, weight: .bold, design: .rounded))
                     .foregroundColor(.secondary)
                 CellVoltageRangeGaugeView(
                     cellMin:    manager.rawCellMin,
@@ -450,11 +498,11 @@ struct MCUDashboardCardView: View {
             // ── Status ──
             VStack(alignment: .leading, spacing: 4) {
                 Text("Status")
-                    .font(.system(size: isIPad ? 16 : 12, weight: .bold, design: .rounded))
+                    .font(.system(size: 16, weight: .bold, design: .rounded))
                     .foregroundColor(.secondary)
                 HStack(alignment: .center, spacing: 16) {
                     Text(manager.connectionStatus)
-                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .font(.system(size: isIPad ? 28 : 24, weight: .semibold, design: .rounded))
                         .foregroundColor(
                             manager.isConnected ? Color("Primary Green") :
                             manager.connectionStatus == String(localized: "Bluetooth Off") ? .red : .orange
@@ -478,7 +526,7 @@ struct MCUDashboardCardView: View {
                             manager.retryScanning()
                         } label: {
                             Text("Retry")
-                                .font(.system(size: isIPad ? 16 : 12, weight: .semibold, design: .rounded))
+                                .font(.system(size: 16, weight: .semibold, design: .rounded))
                                 .foregroundColor(.orange)
                         }
                         .buttonStyle(.plain)
@@ -516,6 +564,7 @@ private struct PowerBarView: View {
     let thresholds: [Double]
     let barHeight: CGFloat
     var barWidth: CGFloat = 26
+    var labelFontSize: CGFloat = 12
 
     var body: some View {
         HStack(spacing: 5) {
@@ -537,7 +586,7 @@ private struct PowerBarView: View {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(thresholds.reversed(), id: \.self) { threshold in
                     Text("\(Int(threshold))")
-                        .font(.system(size: 12, weight: .bold, design: .monospaced))
+                        .font(.system(size: labelFontSize, weight: .bold, design: .monospaced))
                         .foregroundColor(.secondary)
                         .frame(maxHeight: .infinity,
                                alignment: threshold == thresholds.last  ? .top
@@ -642,6 +691,43 @@ private struct AppInfoSheet: View {
         .environment(\.verticalSizeClass, .regular)
         .frame(width: 343, height: 531)
         .padding()
+        .background(Color("Shadow Background"))
+}
+
+// Card sizes as hosted by ContentView on physical devices.
+#Preview("Portrait – iPhone 17 Pro") {
+    MCUDashboardCardView()
+        .environment(OBD2ConnectionManager(isPreviewMock: true))
+        .environment(\.horizontalSizeClass, .compact)
+        .environment(\.verticalSizeClass, .regular)
+        .frame(width: 370, height: 625)
+        .background(Color("Shadow Background"))
+}
+
+#Preview("Landscape – iPhone 17 Pro") {
+    MCUDashboardCardView()
+        .environment(OBD2ConnectionManager(isPreviewMock: true))
+        .environment(\.horizontalSizeClass, .compact)
+        .environment(\.verticalSizeClass, .compact)
+        .frame(width: 726, height: 357)
+        .background(Color("Shadow Background"))
+}
+
+#Preview("Landscape – iPad 8th gen") {
+    MCUDashboardCardView()
+        .environment(OBD2ConnectionManager(isPreviewMock: true))
+        .environment(\.horizontalSizeClass, .regular)
+        .environment(\.verticalSizeClass, .regular)
+        .frame(width: 1056, height: 742)
+        .background(Color("Shadow Background"))
+}
+
+#Preview("Portrait – iPad 8th gen") {
+    MCUDashboardCardView()
+        .environment(OBD2ConnectionManager(isPreviewMock: true))
+        .environment(\.horizontalSizeClass, .regular)
+        .environment(\.verticalSizeClass, .regular)
+        .frame(width: 786, height: 1012)
         .background(Color("Shadow Background"))
 }
 
